@@ -38,6 +38,8 @@ jobs:
       - working-directory: backend
         run: npm test
       - working-directory: backend
+        run: npm run test:e2e -- --runInBand
+      - working-directory: backend
         run: npm run build
 
   frontend:

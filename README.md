@@ -202,16 +202,24 @@ export interface CameraPlugin {
 This isolates vendor-specific protocol lifecycles, makes unit testing 100% mockable, and allows hot-swapping camera drivers cleanly.
 
 ### 2. HLS vs. WebRTC for Video Streaming
-- **HLS (Chosen for MVP & Production Delivery)**: Transcodes RTSP to fragmented H.264/AAC MP4 chunks indexed by `.m3u8` playlists.
-  - *Pros*: Universally supported by HTML5 video across all desktop and mobile browsers, trivial caching through standard CDNs and Nginx reverse proxies, zero complex ICE/STUN/TURN NAT traversal infrastructure.
-  - *Latency*: Tuned to 1–2 seconds with short segment windows (`hls_time 1`, `hls_list_size 3`), optimal for surveillance monitoring.
+CamBridge uses FFmpeg to transcode video to H.264 in one-second MPEG-TS segments. The live playlist keeps six segments. Audio is disabled. HLS.js handles playback where available, with native HLS as a fallback.
+
+#### Camera credentials and live playback
+
+1. For RTSP, supply `connectionConfig.rtspUrl` and optional `username` and `password` fields. Use the raw password in the separate field. Existing embedded credentials take precedence. RTSP URLs and passwords are write-only. ONVIF responses include `username`, `hasPassword` and `hasEndpoint`. Omit the password and endpoint on a same-camera edit to keep them. Supply credentials again if you change the endpoint.
+2. Call `POST /cameras/:id/connect`. RTSP and ONVIF cameras stay in `CONNECTING` until the first playlist appears. Wait for `CONNECTED` via camera status events or `GET /cameras/:id/status`. Each FFmpeg run writes to a separate session directory.
+3. Request `GET /cameras/:id/stream` with the owner's bearer token. Save the returned HttpOnly cookie and send it with the playlist and segment requests. The cookie is scoped to one camera and FFmpeg run. Renew it every minute via the same endpoint. It expires after two minutes and stops working when that run ends.
+4. Serve the dashboard and API on the same site for the Strict cookie. Use HTTPS in production and forward the original scheme through the proxy. The Vite and Nginx proxies support same-origin requests. Keep stream metadata and media requests on the same backend instance.
+
+#### WebRTC
+
 - **WebRTC (Evaluated)**: Delivers sub-second latency (<500ms) but requires significant stateful SDP offer/answer signaling, STUN/TURN relay servers for NAT traversal, and high server memory overhead per peer connection.
 
 ### 3. Redis Evaluation (§13)
 Per §13 of the project build specification, Redis was evaluated for event pub/sub. In single-node deployments, NestJS with Socket.IO's in-memory adapter delivers sub-millisecond status dispatch directly to connected clients without network round-trips or operational Redis clustering overhead. Redis is provisioned in Docker Compose and remains reserved for horizontal multi-instance scaling in clustered environments.
 
 ### 4. Defense-in-Depth Security Model
-- **Encrypted Secrets at Rest**: Camera credentials (passwords, RTSP URLs containing authentication tokens) are encrypted in PostgreSQL using **AES-256-GCM** with unique initialization vectors (`IV`) and authentication tags (`authTag`). Decryption happens strictly in-memory when a plugin needs to connect.
+- **Encrypted Secrets at Rest**: Camera credentials (passwords, RTSP URLs containing authentication tokens) are encrypted in PostgreSQL using **AES-256-GCM** with unique initialization vectors (`IV`) and authentication tags (`authTag`). Camera responses omit stored passwords and stream URLs. The server reads the encrypted settings in memory for connection, editing and ONVIF settings metadata.
 - **Secret Redaction in Logs**: `RedactionLoggingInterceptor` sanitizes request bodies and headers before outputting to stdout, stripping sensitive keys (`password`, `token`, `connectionConfig`).
 - **Rate Limiting**: Authentication endpoints are rate-limited via `@nestjs/throttler` to prevent brute-force attacks.
 - **HTTP Security Headers**: Global `helmet()` integration enforces CSP, prevents MIME-sniffing, and protects against clickjacking.
@@ -228,13 +236,14 @@ Per §13 of the project build specification, Redis was evaluated for event pub/s
 | `GET` | `/auth/me` | Fetch authenticated user profile | ✅ |
 | `GET` | `/cameras` | List user cameras | ✅ |
 | `POST` | `/cameras` | Create new camera (Mock, RTSP, ONVIF) | ✅ |
-| `GET` | `/cameras/:id` | Get camera details (config decrypted) | ✅ |
+| `GET` | `/cameras/:id` | Get camera details with secrets omitted | ✅ |
 | `PATCH` | `/cameras/:id` | Update camera name or connection config | ✅ |
 | `DELETE` | `/cameras/:id` | Remove camera and terminate stream | ✅ |
 | `POST` | `/cameras/:id/connect` | Connect camera plugin and start transcode | ✅ |
 | `POST` | `/cameras/:id/disconnect`| Disconnect camera plugin | ✅ |
 | `GET` | `/cameras/:id/status` | Query live plugin status | ✅ |
-| `GET` | `/cameras/:id/stream` | Get HLS stream source URL | ✅ |
+| `GET` | `/cameras/:id/stream` | Get the source URL and refresh local playback access | ✅ |
+| `GET` | `/streams/:cameraId/:file` | Read the live playlist or a segment | Playback cookie |
 | `GET` | `/cameras/discover` | Scan subnet for local ONVIF cameras | ✅ |
 | `GET` | `/cameras/:id/events` | Query event history with type/search filters | ✅ |
 | `POST` | `/cameras/:id/events/trigger` | Trigger simulated event (e.g. MOTION) | ✅ |

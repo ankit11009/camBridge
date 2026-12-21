@@ -65,13 +65,18 @@ export function CameraDetailPage() {
       return data;
     },
     enabled: !!id,
+    // Keep startup moving if the camera status socket is unavailable.
+    refetchInterval: query => query.state.data?.status === 'CONNECTING' ? 2000 : false,
   });
 
-  const { data: streamData } = useQuery({
-    queryKey: ['camera-stream', id],
+  const { data: streamData, isPending: awaitingSource } = useQuery({
+    queryKey: ['camera-stream', id, camera?.status, camera?.lastSeenAt],
     queryFn: () => camerasApi.getStreamSource(id!),
     enabled: !!id && camera?.status === 'CONNECTED',
-    refetchInterval: false,
+    // Renew the two-minute playback cookie without rebuilding the player.
+    refetchInterval: camera?.pluginType === 'MOCK' ? false : 60_000,
+    refetchIntervalInBackground: true,
+    gcTime: 0,
   });
 
   const startRecordingMutation = useMutation({
@@ -254,7 +259,7 @@ export function CameraDetailPage() {
           <div className="video-and-detection">
             <div className="video-card">
               <div className="section-heading"><div><span className="eyebrow">01 / LIVE VIEW</span><h2>Live camera</h2></div><span className="subtle-tag">{camera.pluginType}</span></div>
-              <LiveVideoPlayer cameraId={camera.id} cameraStatus={isConnecting ? 'CONNECTING' : camera.status} streamSource={streamData?.streamSource} onRetry={connect} />
+              <LiveVideoPlayer cameraId={camera.id} cameraStatus={isConnecting || (isConnected && awaitingSource) ? 'CONNECTING' : camera.status} streamSource={streamData?.streamSource} onRetry={connect} />
               <div className="video-footer"><span>{isRecording ? `Recording · ${Math.floor(recordSeconds / 60)}:${String(recordSeconds % 60).padStart(2, '0')}` : 'Live view · Private connection'}</span>
                 <button className="secondary-button" disabled={!isConnected || startRecordingMutation.isPending || stopRecordingMutation.isPending} onClick={() => isRecording ? stopRecordingMutation.mutate() : startRecordingMutation.mutate()}>
                   {isRecording ? <Square size={13} /> : <Circle size={13} />}{isRecording ? 'Stop recording' : 'Record clip'}

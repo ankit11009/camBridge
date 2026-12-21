@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import * as fs from 'fs';
+import { resolveRtspUrl } from './rtsp-url';
 import {
   CameraPlugin,
   CameraStatusValue,
@@ -27,51 +27,20 @@ export class RtspCameraPlugin implements CameraPlugin {
   }
 
   async connect(config: CameraConnectionConfig): Promise<void> {
-    const rawUrl = config.rtspUrl;
-
-    if (
-      !rawUrl ||
-      typeof rawUrl !== 'string' ||
-      !rawUrl.startsWith('rtsp://')
-    ) {
-      this.setStatus('ERROR');
-      throw new Error(
-        'Invalid or missing rtspUrl in connectionConfig (must begin with rtsp://)',
-      );
-    }
-
     this.setStatus('CONNECTING');
-
-    // Build URL with credentials if username and password are provided separately
-    let targetUrl = rawUrl;
-    if (config.username && config.password && !rawUrl.includes('@')) {
-      const urlWithoutScheme = rawUrl.substring('rtsp://'.length);
-      const encodedUser = encodeURIComponent(String(config.username));
-      const encodedPass = encodeURIComponent(String(config.password));
-      targetUrl = `rtsp://${encodedUser}:${encodedPass}@${urlWithoutScheme}`;
-    }
-
-    // When running inside Docker, resolve localhost / 127.0.0.1 to host.docker.internal
-    // so FFmpeg inside the container can reach RTSP services (like MediaMTX) on the host.
-    if (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true') {
-      targetUrl = targetUrl.replace(
-        /:\/\/(localhost|127\.0\.0\.1)(:|\/)/,
-        '://host.docker.internal$2',
-      );
-    }
-
     try {
-      this.streamingService.startStream(this.cameraId, targetUrl, (err) => {
-        // Callback invoked on process error or unexpected exit
-        if (err) {
+      const targetUrl = resolveRtspUrl(config.rtspUrl, config);
+      this.streamingService.startStream(
+        this.cameraId,
+        targetUrl,
+        (err) => {
           this.logger.error(
             `Stream error for camera ${this.cameraId}: ${err.message}`,
           );
-        }
-        this.setStatus('ERROR');
-      });
-
-      this.setStatus('CONNECTED');
+          this.setStatus('ERROR');
+        },
+        () => this.setStatus('CONNECTED'),
+      );
     } catch (err) {
       this.setStatus('ERROR');
       throw err;

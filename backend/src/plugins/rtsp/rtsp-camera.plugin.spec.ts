@@ -49,7 +49,10 @@ describe('RtspCameraPlugin', () => {
       'cam-1',
       'rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4',
       expect.any(Function),
+      expect.any(Function),
     );
+    expect(await plugin.getStatus()).toBe('CONNECTING');
+    (mockStreamingService.startStream as jest.Mock).mock.calls[0][3]();
     expect(await plugin.getStatus()).toBe('CONNECTED');
   });
 
@@ -64,7 +67,40 @@ describe('RtspCameraPlugin', () => {
       'cam-1',
       'rtsp://admin:password123@192.168.1.100:554/live',
       expect.any(Function),
+      expect.any(Function),
     );
+  });
+
+  it('encodes separate credentials once even with @ in the path and query', async () => {
+    await plugin.connect({
+      rtspUrl: 'rtsp://camera/live@main?stream=a@b',
+      username: 'name@home',
+      password: 'p%23:ss@word/#',
+    });
+    expect(
+      (mockStreamingService.startStream as jest.Mock).mock.calls[0][1],
+    ).toBe(
+      'rtsp://name%40home:p%2523%3Ass%40word%2F%23@camera/live@main?stream=a@b',
+    );
+  });
+
+  it('preserves existing credentials and never reports a rejected camera as connected', async () => {
+    const changes = jest.fn();
+    plugin.setStatusChangeHandler(changes);
+    const rtspUrl = 'rtsps://operator:enc%40pass@camera/live';
+    await plugin.connect({ rtspUrl, username: 'unused', password: 'unused' });
+    const [, input, fail] = (mockStreamingService.startStream as jest.Mock).mock
+      .calls[0];
+    expect(input).toBe(rtspUrl);
+    fail(new Error('Authentication failed'));
+    expect(changes.mock.calls).toEqual([['CONNECTING'], ['ERROR']]);
+  });
+
+  it('rejects hostless URLs before starting FFmpeg', async () => {
+    await expect(plugin.connect({ rtspUrl: 'rtsp:///live' })).rejects.toThrow(
+      'host',
+    );
+    expect(mockStreamingService.startStream).not.toHaveBeenCalled();
   });
 
   it('should stop stream and transition to DISCONNECTED on disconnect', async () => {

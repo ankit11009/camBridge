@@ -112,7 +112,7 @@ export const camerasApi = {
   },
 
   getStreamSource: async (id: string): Promise<CameraStreamResponse> => {
-    const res = await apiClient.get<CameraStreamResponse>(`/cameras/${id}/stream`);
+    const res = await apiClient.get<CameraStreamResponse>(`/cameras/${id}/stream`, { withCredentials: true });
     return res.data;
   },
 

@@ -55,6 +55,10 @@ export class CamerasService {
   }
 
   async findOne(userId: string, id: string): Promise<FormattedCamera> {
+    return this.formatCamera(await this.findOwned(userId, id));
+  }
+
+  private async findOwned(userId: string, id: string): Promise<Camera> {
     const camera = await this.prisma.camera.findFirst({
       where: { id, ownerId: userId },
     });
@@ -63,7 +67,7 @@ export class CamerasService {
       throw new NotFoundException(`Camera with ID ${id} not found`);
     }
 
-    return this.formatCamera(camera);
+    return camera;
   }
 
   async update(
@@ -72,7 +76,7 @@ export class CamerasService {
     dto: UpdateCameraDto,
   ): Promise<FormattedCamera> {
     // Verify existence and ownership
-    await this.findOne(userId, id);
+    const camera = await this.findOwned(userId, id);
 
     const dataToUpdate: Prisma.CameraUpdateInput = {};
 
@@ -80,9 +84,23 @@ export class CamerasService {
       dataToUpdate.name = dto.name;
     }
 
-    if (dto.connectionConfig !== undefined) {
+    if (dto.connectionConfig != null) {
+      let config = dto.connectionConfig;
+      if (camera.pluginType === 'ONVIF') {
+        const saved = this.readConfig(camera);
+        // Only an edit of the existing target may retain undisclosed secrets.
+        const targetChanged = [
+          'deviceUrl',
+          'address',
+          'xaddrs',
+          'rtspUrl',
+          'rtspPort',
+          'streamPath',
+        ].some((key) => key in config && config[key] !== saved[key]);
+        if (!targetChanged) config = { ...saved, ...config };
+      }
       dataToUpdate.connectionConfig = this.encryption.encryptConfig(
-        dto.connectionConfig,
+        config,
       ) as Prisma.InputJsonValue;
     }
 
@@ -99,7 +117,7 @@ export class CamerasService {
     id: string,
   ): Promise<{ success: boolean; id: string }> {
     // Verify existence and ownership
-    await this.findOne(userId, id);
+    await this.findOwned(userId, id);
 
     this.manualDisconnects.delete(id);
     this.reconnectionService.cancelReconnection(id);
@@ -140,7 +158,7 @@ export class CamerasService {
     lastSeenAt: Date;
     streamSource?: any;
   }> {
-    const camera = await this.findOne(userId, id);
+    const camera = await this.findOwned(userId, id);
     const now = new Date();
 
     this.manualDisconnects.delete(id);
@@ -152,9 +170,14 @@ export class CamerasService {
     let latestStatus: CameraStatusValue | undefined;
     let updatedTime = now;
     const onStatusChange = (newStatus: CameraStatusValue) => {
+      // disconnect() persists and broadcasts the final state itself.
+      if (newStatus === 'DISCONNECTED' && this.manualDisconnects.has(id))
+        return statusQueue;
       if (newStatus === latestStatus) return statusQueue;
       latestStatus = newStatus;
-      const timestamp = new Date(Math.max(Date.now(), updatedTime.getTime() + 1));
+      const timestamp = new Date(
+        Math.max(Date.now(), updatedTime.getTime() + 1),
+      );
       updatedTime = timestamp;
       statusQueue = statusQueue.then(async () => {
         try {
@@ -163,7 +186,9 @@ export class CamerasService {
             data: { status: newStatus as CameraStatus, lastSeenAt: timestamp },
           });
         } catch (err) {
-          this.logger.warn(`Failed to persist camera status: ${(err as Error).message}`);
+          this.logger.warn(
+            `Failed to persist camera status: ${(err as Error).message}`,
+          );
         }
         this.reconnectionService.cancelReconnection(id);
         this.eventsService.emitCameraStatus(id, newStatus, timestamp);
@@ -173,10 +198,15 @@ export class CamerasService {
     await onStatusChange('CONNECTING');
     try {
       const result = await this.pluginManager.connect(
-        id, camera.pluginType, camera.connectionConfig, onStatusChange,
+        id,
+        camera.pluginType,
+        this.readConfig(camera),
+        onStatusChange,
       );
       // Use the latest callback state if the stream failed during connect.
-      await onStatusChange(latestStatus === 'CONNECTING' ? result : latestStatus!);
+      await onStatusChange(
+        latestStatus === 'CONNECTING' ? result : latestStatus!,
+      );
       await statusQueue;
     } catch (err) {
       await onStatusChange('ERROR');
@@ -201,7 +231,7 @@ export class CamerasService {
     userId: string,
     id: string,
   ): Promise<{ id: string; status: CameraStatusValue }> {
-    await this.findOne(userId, id);
+    await this.findOwned(userId, id);
 
     this.manualDisconnects.add(id);
     this.reconnectionService.cancelReconnection(id);
@@ -232,7 +262,7 @@ export class CamerasService {
     userId: string,
     id: string,
   ): Promise<{ id: string; status: CameraStatusValue }> {
-    const camera = await this.findOne(userId, id);
+    const camera = await this.findOwned(userId, id);
     const status = await this.pluginManager.getStatus(
       id,
       camera.status as CameraStatusValue,
@@ -248,7 +278,7 @@ export class CamerasService {
    * Retrieves the current stream source (e.g. HLS playlist URL) for a camera
    */
   async getStreamSource(userId: string, id: string) {
-    await this.findOne(userId, id);
+    await this.findOwned(userId, id);
     const streamSource = await this.pluginManager.getStreamSource(id);
     return {
       id,
@@ -275,7 +305,7 @@ export class CamerasService {
     startDate?: string,
     endDate?: string,
   ) {
-    await this.findOne(userId, cameraId);
+    await this.findOwned(userId, cameraId);
     return this.eventsService.getEvents(
       cameraId,
       limit,
@@ -295,7 +325,7 @@ export class CamerasService {
     type: EventType = 'MOTION',
     payload?: Record<string, any>,
   ) {
-    await this.findOne(userId, cameraId);
+    await this.findOwned(userId, cameraId);
     const eventPayload = payload ?? {
       message: 'Motion detected in active zone',
       confidence: 0.95,
@@ -314,14 +344,30 @@ export class CamerasService {
     return this.eventsService.recordAndEmitEvent(cameraId, type, eventPayload);
   }
 
-  private formatCamera(camera: Camera): FormattedCamera {
-    const decryptedConfig = this.encryption.decryptConfig(
+  private readConfig(camera: Camera): Record<string, unknown> {
+    return this.encryption.decryptConfig(
       camera.connectionConfig as Record<string, unknown>,
     );
+  }
 
-    return {
-      ...camera,
-      connectionConfig: decryptedConfig,
-    };
+  private formatCamera(camera: Camera): FormattedCamera {
+    // Camera URLs can contain credentials or vendor tokens in any component.
+    // Return only the fields the settings form needs, never the stored object.
+    let connectionConfig: Record<string, unknown> = {};
+    if (camera.pluginType === 'MOCK') {
+      const { simulateIntervalMs, connectDelayMs, simulateError } =
+        this.readConfig(camera);
+      connectionConfig = { simulateIntervalMs, connectDelayMs, simulateError };
+    } else if (camera.pluginType === 'ONVIF') {
+      const config = this.readConfig(camera);
+      connectionConfig = {
+        username: typeof config.username === 'string' ? config.username : '',
+        hasPassword: Boolean(config.password),
+        hasEndpoint: Boolean(
+          config.deviceUrl || config.address || config.xaddrs || config.rtspUrl,
+        ),
+      };
+    }
+    return { ...camera, connectionConfig };
   }
 }

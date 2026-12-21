@@ -1,4 +1,4 @@
-import Hls from 'hls.js';
+import Hls, { type LoaderContextType } from 'hls.js';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { LiveVideoPlayer } from './LiveVideoPlayer';
@@ -78,6 +78,45 @@ describe('LiveVideoPlayer Component', () => {
     expect(screen.getByTitle('Unmute')).toBeDefined();
     expect(screen.getByTitle('Fullscreen')).toBeDefined();
   });
+  it('waits for the authenticated source and sends credentials only for that camera', () => {
+    vi.mocked(Hls).mockClear();
+    const { rerender } = render(<LiveVideoPlayer cameraId="cam-123" cameraStatus="CONNECTED" />);
+    expect(Hls).not.toHaveBeenCalled();
+    rerender(<LiveVideoPlayer {...defaultProps} cameraStatus="CONNECTED" />);
+    const xhrSetup = vi.mocked(Hls).mock.calls[0][0]!.xhrSetup!;
+    const setup = (xhr: XMLHttpRequest, url: string) => xhrSetup(xhr, url, { url, responseType: 'arraybuffer', type: 'manifest' as LoaderContextType });
+    const playlist = new XMLHttpRequest();
+    const segment = new XMLHttpRequest();
+    const unrelated = new XMLHttpRequest();
+    const external = new XMLHttpRequest();
+    setup(playlist, defaultProps.streamSource.url);
+    setup(segment, 'stream42.ts');
+    setup(unrelated, '/streams/other/stream42.ts');
+    setup(external, 'https://example.com/streams/cam-123/stream42.ts');
+    expect(playlist.withCredentials).toBe(true);
+    expect(segment.withCredentials).toBe(true);
+    expect(unrelated.withCredentials).toBe(false);
+    expect(external.withCredentials).toBe(false);
+    rerender(<LiveVideoPlayer {...defaultProps} cameraStatus="CONNECTED" />);
+    expect(Hls).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the scoped cookie for native playback and leaves external mock streams alone', () => {
+    vi.mocked(Hls.isSupported).mockReturnValueOnce(false).mockReturnValueOnce(false);
+    const canPlay = vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('probably');
+    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const { rerender, unmount } = render(<LiveVideoPlayer {...defaultProps} cameraStatus="CONNECTED" />);
+    const video = screen.getByTestId('video-element') as HTMLVideoElement;
+    expect(video.crossOrigin).toBe('use-credentials');
+    expect(video.src).toContain(defaultProps.streamSource.url);
+    rerender(<LiveVideoPlayer {...defaultProps} cameraStatus="CONNECTED"
+      streamSource={{ url: 'https://example.com/mock.m3u8', protocol: 'hls' }} />);
+    expect(video.getAttribute('crossorigin')).toBeNull();
+    unmount();
+    canPlay.mockRestore();
+    load.mockRestore();
+  });
+
   it('stops fatal playback failures until an explicit retry', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const onRetry = vi.fn();

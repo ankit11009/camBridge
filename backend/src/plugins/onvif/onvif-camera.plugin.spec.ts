@@ -75,11 +75,14 @@ describe('OnvifCameraPlugin', () => {
       });
 
       expect(statusChanges).toContain('CONNECTING');
-      expect(statusChanges).toContain('CONNECTED');
+      expect(statusChanges).toEqual(['CONNECTING']);
+      (mockStreamingService.startStream as jest.Mock).mock.calls[0][3]();
+      expect(statusChanges).toEqual(['CONNECTING', 'CONNECTED']);
       expect(await plugin.getStatus()).toBe('CONNECTED');
       expect(mockStreamingService.startStream).toHaveBeenCalledWith(
         'onvif-cam-1',
         'rtsp://192.168.1.50:554/live/ch0',
+        expect.any(Function),
         expect.any(Function),
       );
     });

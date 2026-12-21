@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -7,7 +7,6 @@ import { StreamSource } from '../plugins/camera-plugin.interface';
 
 @Injectable()
 export class StreamingService {
-  private readonly logger = new Logger(StreamingService.name);
   private readonly baseStreamsPath: string;
 
   constructor(
@@ -24,44 +23,30 @@ export class StreamingService {
     }
   }
 
-  getStreamDirectory(cameraId: string): string {
-    return path.join(this.baseStreamsPath, cameraId);
+  getStreamDirectory(cameraId: string): string | undefined {
+    return this.ffmpegService.getProcessInfo(cameraId)?.outputDir;
   }
 
   startStream(
     cameraId: string,
     rtspUrl: string,
     onError?: (error: Error) => void,
+    onReady?: () => void,
   ): StreamSource {
-    const outputDir = this.getStreamDirectory(cameraId);
-    this.ffmpegService.startStream(cameraId, rtspUrl, outputDir, onError);
+    const outputDir = path.join(this.baseStreamsPath, cameraId);
+    this.ffmpegService.startStream(
+      cameraId,
+      rtspUrl,
+      outputDir,
+      onError,
+      onReady,
+    );
 
     return this.getStreamSource(cameraId);
   }
 
   stopStream(cameraId: string): boolean {
-    const stopped = this.ffmpegService.stopStream(cameraId);
-
-    // Clean up segment files on stop
-    const outputDir = this.getStreamDirectory(cameraId);
-    if (fs.existsSync(outputDir)) {
-      try {
-        const files = fs.readdirSync(outputDir);
-        for (const file of files) {
-          fs.unlinkSync(path.join(outputDir, file));
-        }
-      } catch (err) {
-        this.logger.warn(
-          `Could not clean up stream dir for ${cameraId}: ${(err as Error).message}`,
-        );
-      }
-    }
-
-    return stopped;
-  }
-
-  isStreaming(cameraId: string): boolean {
-    return this.ffmpegService.isStreaming(cameraId);
+    return this.ffmpegService.stopStream(cameraId);
   }
 
   getStreamSource(cameraId: string): StreamSource {

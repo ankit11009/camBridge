@@ -1,3 +1,4 @@
+import { StreamingService } from '../streaming/streaming.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DetectionService } from './detection.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -36,6 +37,10 @@ describe('DetectionService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: StreamingService,
+          useValue: { getStreamDirectory: () => '/tmp/streams/test' },
+        },
         DetectionService,
         {
           provide: PrismaService,

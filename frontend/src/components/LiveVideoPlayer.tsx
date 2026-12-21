@@ -45,14 +45,9 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
   const isConnecting = cameraStatus === 'CONNECTING';
   const isError = cameraStatus === 'ERROR';
 
-  // Construct absolute stream URL
-  const streamUrl = streamSource?.url
-    ? streamSource.url.startsWith('http')
-      ? streamSource.url
-      : `${API_BASE_URL}${streamSource.url}`
-    : `/streams/${cameraId}/stream.m3u8`.startsWith('http')
-      ? `/streams/${cameraId}/stream.m3u8`
-      : `${API_BASE_URL}/streams/${cameraId}/stream.m3u8`;
+  // Wait for the owner-checked source request to set the playback cookie.
+  const localStream = streamSource?.url === `/streams/${cameraId}/stream.m3u8`;
+  const streamUrl = localStream ? `${API_BASE_URL}${streamSource.url}` : streamSource?.url;
 
   // Attach / Detach HLS player
   useEffect(() => {
@@ -67,6 +62,12 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
       return;
     }
 
+    if (!streamUrl) {
+      setIsBuffering(false);
+      setPlayerError('Stream unavailable. Reconnect the camera to start playback.');
+      return;
+    }
+
     const video = videoRef.current;
     setPlayerError(null);
     setIsBuffering(true);
@@ -74,6 +75,14 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
+        xhrSetup: (xhr, url) => {
+          const playlist = new URL(streamUrl, window.location.href);
+          const resource = new URL(url, playlist);
+          if (localStream && resource.origin === playlist.origin &&
+              resource.pathname.startsWith(new URL('.', playlist).pathname)) {
+            xhr.withCredentials = true;
+          }
+        },
         lowLatencyMode: true,
         backBufferLength: 10,
         maxBufferLength: 4,
@@ -136,7 +145,7 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [isConnected, streamUrl]);
+  }, [isConnected, streamUrl, localStream]);
 
   // Video event handlers
   const handlePlayPause = useCallback(() => {
@@ -179,6 +188,7 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
         ref={videoRef}
         data-testid="video-element"
         data-camera-id={cameraId}
+        crossOrigin={localStream ? 'use-credentials' : undefined}
         playsInline
         muted={isMuted}
         onPlay={() => setIsPlaying(true)}

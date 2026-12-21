@@ -1,3 +1,4 @@
+import { StreamingService } from '../streaming/streaming.service';
 import {
   Injectable,
   Logger,
@@ -44,6 +45,7 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly streaming: StreamingService,
     private readonly configService: ConfigService,
   ) {
     const envPath = this.configService.get<string>('RECORDINGS_PATH');
@@ -167,15 +169,10 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     };
 
     // Determine stream source for recording
-    const streamHlsPath = path.join(
-      process.cwd(),
-      'streams',
-      cameraId,
-      'stream.m3u8',
-    );
-    const hasLiveStream = fs.existsSync(streamHlsPath);
+    const dir = this.streaming.getStreamDirectory(cameraId);
+    const streamHlsPath = dir && path.join(dir, 'stream.m3u8');
 
-    if (hasLiveStream) {
+    if (streamHlsPath && fs.existsSync(streamHlsPath)) {
       // Spawn FFmpeg to capture HLS segments into single mp4 file
       const ffmpegArgs = [
         '-y',

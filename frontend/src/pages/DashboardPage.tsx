@@ -23,6 +23,7 @@ export function DashboardPage() {
   } = useQuery({
     queryKey: ['cameras'],
     queryFn: camerasApi.list,
+    refetchInterval: query => query.state.data?.some(camera => camera.status === 'CONNECTING') ? 2000 : false,
   });
 
   return (

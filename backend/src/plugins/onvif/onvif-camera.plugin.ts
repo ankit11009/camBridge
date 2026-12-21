@@ -1,3 +1,4 @@
+import { resolveRtspUrl } from '../rtsp/rtsp-url';
 import { getOnvifStreamUri } from './onvif-client';
 import { Logger } from '@nestjs/common';
 import {
@@ -34,15 +35,7 @@ export class OnvifCameraPlugin implements CameraPlugin {
    */
   resolveStreamUrl(config: CameraConnectionConfig): string {
     if (config.rtspUrl && typeof config.rtspUrl === 'string') {
-      const url = new URL(config.rtspUrl);
-      if (!['rtsp:', 'rtsps:'].includes(url.protocol)) {
-        throw new Error('ONVIF stream URL must use RTSP');
-      }
-      if (config.username && !url.username) {
-        url.username = String(config.username);
-        url.password = String(config.password || '');
-      }
-      return url.toString();
+      return resolveRtspUrl(config.rtspUrl, config);
     }
 
     const deviceUrl = (config.deviceUrl ||
@@ -64,17 +57,9 @@ export class OnvifCameraPlugin implements CameraPlugin {
         );
       const path = String(config.streamPath).replace(/^\/+/, '');
 
-      if (config.username && config.password) {
-        const encodedUser = encodeURIComponent(String(config.username));
-        const encodedPass = encodeURIComponent(String(config.password));
-        return `rtsp://${encodedUser}:${encodedPass}@${host}:${rtspPort}/${path}`;
-      }
-
-      return `rtsp://${host}:${rtspPort}/${path}`;
+      return resolveRtspUrl(`rtsp://${host}:${rtspPort}/${path}`, config);
     } catch {
-      throw new Error(
-        `Unable to parse ONVIF deviceUrl '${deviceUrl}' to extract RTSP stream endpoint`,
-      );
+      throw new Error('Invalid ONVIF device URL or manual RTSP endpoint');
     }
   }
 
@@ -103,20 +88,17 @@ export class OnvifCameraPlugin implements CameraPlugin {
     if (controller.signal.aborted || this.connectionAbort !== controller) return;
 
     try {
-      this.logger.log(
-        `Connecting ONVIF camera ${this.cameraId} with resolved stream: ${streamUrl.replace(/\/\/.*@/, '//***:***@')}`,
-      );
-
-      this.streamingService.startStream(this.cameraId, streamUrl, (err) => {
-        if (err) {
+      this.streamingService.startStream(
+        this.cameraId,
+        streamUrl,
+        (err) => {
           this.logger.error(
             `ONVIF stream error for camera ${this.cameraId}: ${err.message}`,
           );
-        }
-        this.setStatus('ERROR');
-      });
-
-      this.setStatus('CONNECTED');
+          this.setStatus('ERROR');
+        },
+        () => this.setStatus('CONNECTED'),
+      );
     } catch (err) {
       this.setStatus('ERROR');
       throw err;

@@ -186,6 +186,74 @@ describe('CamerasService', () => {
     });
   });
 
+  describe('saved camera credentials', () => {
+    const saved = {
+      username: 'operator',
+      password: 'private',
+      rtspUrl: 'rtsp://camera/live?token=sensitive',
+    };
+    const camera = {
+      id: 'cam-1',
+      ownerId: 'user-1',
+      pluginType: PluginType.RTSP,
+      connectionConfig: saved,
+    };
+
+    it('omits RTSP secrets on create, list, detail and update while connecting with the original config', async () => {
+      prisma.camera.create.mockResolvedValue(camera);
+      prisma.camera.findFirst.mockResolvedValue(camera);
+      prisma.camera.findMany.mockResolvedValue([camera]);
+      prisma.camera.update.mockResolvedValue(camera);
+      const created = await service.create('user-1', {
+        name: 'Camera',
+        pluginType: PluginType.RTSP,
+        connectionConfig: saved,
+      });
+      const updated = await service.update('user-1', 'cam-1', { name: 'New' });
+      const detail = await service.findOne('user-1', 'cam-1');
+      const list = await service.findAll('user-1');
+      for (const item of [created, updated, detail, ...list])
+        expect(item.connectionConfig).toEqual({});
+      expect(encryption.decryptConfig).not.toHaveBeenCalled();
+      await service.connect('user-1', 'cam-1');
+      expect(pluginManager.connect).toHaveBeenCalledWith(
+        'cam-1',
+        PluginType.RTSP,
+        saved,
+        expect.any(Function),
+      );
+    });
+
+    it('keeps hidden ONVIF secrets on edits and never reuses them at a different endpoint', async () => {
+      const onvif = { ...camera, pluginType: PluginType.ONVIF };
+      prisma.camera.findFirst.mockResolvedValue(onvif);
+      prisma.camera.update.mockResolvedValue({
+        ...onvif,
+        connectionConfig: { ...saved, username: 'new' },
+      });
+      const updated = await service.update('user-1', 'cam-1', {
+        connectionConfig: { username: 'new' },
+      });
+      expect(updated.connectionConfig).toEqual({
+        username: 'new',
+        hasPassword: true,
+        hasEndpoint: true,
+      });
+      expect(encryption.encryptConfig).toHaveBeenCalledWith({
+        ...saved,
+        username: 'new',
+      });
+      const replacement = {
+        deviceUrl: 'http://new-camera/device',
+        username: 'new',
+      };
+      await service.update('user-1', 'cam-1', {
+        connectionConfig: replacement,
+      });
+      expect(encryption.encryptConfig).toHaveBeenLastCalledWith(replacement);
+    });
+  });
+
   describe('findAll', () => {
     it('should return list of cameras for user', async () => {
       const mockCameras = [
@@ -302,6 +370,26 @@ describe('CamerasService', () => {
   });
 
   describe('disconnect', () => {
+    it('broadcasts a manual disconnect once even when the plugin reports it too', async () => {
+      prisma.camera.findFirst.mockResolvedValue({
+        id: 'cam-1',
+        ownerId: 'user-1',
+        pluginType: PluginType.RTSP,
+        connectionConfig: {},
+      });
+      await service.connect('user-1', 'cam-1');
+      const onStatus = pluginManager.connect.mock.calls[0][3];
+      pluginManager.disconnect.mockImplementationOnce(async () => {
+        await onStatus('DISCONNECTED');
+        return 'DISCONNECTED';
+      });
+      eventsService.emitCameraStatus.mockClear();
+      prisma.camera.update.mockClear();
+      await service.disconnect('user-1', 'cam-1');
+      expect(eventsService.emitCameraStatus).toHaveBeenCalledTimes(1);
+      expect(prisma.camera.update).toHaveBeenCalledTimes(1);
+    });
+
     it('should disconnect via pluginManager and emit DISCONNECTED', async () => {
       const mockCam = {
         id: 'cam-1',

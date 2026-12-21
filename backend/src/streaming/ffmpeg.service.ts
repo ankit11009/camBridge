@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { spawn, ChildProcess } from 'child_process';
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -9,7 +10,7 @@ export interface StreamProcessInfo {
   outputDir: string;
   playlistPath: string;
   startedAt: Date;
-  rtspUrl: string;
+  playbackKey: Buffer;
   startupTimer?: NodeJS.Timeout;
 }
 
@@ -31,8 +32,9 @@ export class FfmpegService implements OnModuleDestroy {
   startStream(
     cameraId: string,
     rtspUrl: string,
-    outputDir: string,
+    cameraDir: string,
     onError?: (error: Error) => void,
+    onReady?: () => void,
   ): StreamProcessInfo {
     // If stream already exists for this camera, stop it first to prevent duplicate processes
     if (this.activeStreams.has(cameraId)) {
@@ -42,26 +44,29 @@ export class FfmpegService implements OnModuleDestroy {
       this.stopStream(cameraId);
     }
 
-    // Ensure output directory exists
-    fs.mkdirSync(outputDir, { recursive: true });
-    const playlistPath = path.join(outputDir, 'stream.m3u8');
-
-    // Remove stale playlist if present
-    if (fs.existsSync(playlistPath)) {
-      try {
-        fs.unlinkSync(playlistPath);
-      } catch {}
-    }
-
     // When running inside Docker, resolve localhost / 127.0.0.1 to host.docker.internal
     // so FFmpeg inside the container can reach RTSP services (like MediaMTX) on the host.
-    let resolvedRtspUrl = rtspUrl;
-    if (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true') {
-      resolvedRtspUrl = resolvedRtspUrl.replace(
-        /:\/\/(localhost|127\.0\.0\.1)(:|\/)/,
-        '://host.docker.internal$2',
-      );
+    const input = new URL(rtspUrl);
+    if (
+      (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true') &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(input.hostname.toLowerCase())
+    ) {
+      input.hostname = 'host.docker.internal';
     }
+
+    // A terminating FFmpeg can still flush its final playlist after SIGTERM.
+    // Never let a retry see files from a previous process.
+    fs.mkdirSync(cameraDir, { recursive: true });
+    const outputDir = fs.mkdtempSync(path.join(cameraDir, 'session-'));
+    const playlistPath = path.join(outputDir, 'stream.m3u8');
+    const cleanUp = () => {
+      fs.rm(outputDir, { recursive: true, force: true }, (err) => {
+        if (err)
+          this.logger.warn(
+            `Could not clean up stream for ${cameraId}: ${err.message}`,
+          );
+      });
+    };
 
     const args = [
       '-analyzeduration',
@@ -73,7 +78,7 @@ export class FfmpegService implements OnModuleDestroy {
       '-timeout',
       '10000000', // Stop when the RTSP source stops responding for 10 seconds
       '-i',
-      resolvedRtspUrl,
+      input.href,
       '-c:v',
       'libx264',
       '-preset',
@@ -103,7 +108,7 @@ export class FfmpegService implements OnModuleDestroy {
     ];
 
     this.logger.log(
-      `Spawning FFmpeg for camera ${cameraId} (output: ${playlistPath}): ffmpeg ${args.join(' ')}`,
+      `Spawning FFmpeg for camera ${cameraId} (output: ${playlistPath})`,
     );
 
     let ffmpegProcess: ChildProcess;
@@ -111,14 +116,16 @@ export class FfmpegService implements OnModuleDestroy {
       ffmpegProcess = spawn('ffmpeg', args, {
         stdio: ['ignore', 'ignore', 'pipe'],
       });
-    } catch (err) {
-      this.logger.error(
-        `Failed to spawn FFmpeg for camera ${cameraId}: ${(err as Error).message}`,
+    } catch {
+      cleanUp();
+      const error = new Error(
+        'Could not start FFmpeg. Check the server installation.',
       );
-      if (onError) onError(err as Error);
-      throw err;
+      onError?.(error);
+      throw error;
     }
 
+    ffmpegProcess.once('close', cleanUp);
     const pid = ffmpegProcess.pid || 0;
     const processInfo: StreamProcessInfo = {
       process: ffmpegProcess,
@@ -126,30 +133,37 @@ export class FfmpegService implements OnModuleDestroy {
       outputDir,
       playlistPath,
       startedAt: new Date(),
-      rtspUrl,
+      playbackKey: randomBytes(32),
     };
 
     this.activeStreams.set(cameraId, processInfo);
 
     processInfo.startupTimer = setInterval(() => {
-      if (this.activeStreams.get(cameraId) !== processInfo || fs.existsSync(playlistPath)) {
+      if (this.activeStreams.get(cameraId) !== processInfo) {
         clearInterval(processInfo.startupTimer);
+        return;
+      }
+      if (fs.existsSync(playlistPath)) {
+        clearInterval(processInfo.startupTimer);
+        onReady?.();
         return;
       }
       if (Date.now() - processInfo.startedAt.getTime() >= 15000) {
         this.stopStream(cameraId);
-        onError?.(new Error('Camera connection timed out: no video received within 15 seconds.'));
+        onError?.(
+          new Error(
+            'Camera connection timed out: no video received within 15 seconds.',
+          ),
+        );
       }
     }, 250);
     processInfo.startupTimer.unref();
 
-    let errorBuffer = '';
-    ffmpegProcess.stderr?.on('data', (data) => {
-      const chunk = data.toString();
-      errorBuffer += chunk;
-      // Keep only recent log buffer to avoid unbounded memory
-      if (errorBuffer.length > 2000) {
-        errorBuffer = errorBuffer.slice(-2000);
+    // FFmpeg echoes the entire input URL on failures. Keep only a diagnosis.
+    let authRejected = false;
+    ffmpegProcess.stderr?.on('data', (data: Buffer) => {
+      if (/\b(?:401 Unauthorized|403 Forbidden)\b/i.test(data.toString())) {
+        authRejected = true;
       }
     });
 
@@ -160,11 +174,10 @@ export class FfmpegService implements OnModuleDestroy {
       this.activeStreams.delete(cameraId);
       onError?.(error);
     };
-    ffmpegProcess.on('error', (err) => {
-      this.logger.error(
-        `FFmpeg process error for camera ${cameraId} (PID: ${pid}): ${err.message}`,
+    ffmpegProcess.on('error', () => {
+      reportFailure(
+        new Error('FFmpeg process error. Check the server installation.'),
       );
-      reportFailure(err);
     });
 
     ffmpegProcess.on('exit', (code, signal) => {
@@ -172,9 +185,13 @@ export class FfmpegService implements OnModuleDestroy {
         `FFmpeg process for camera ${cameraId} (PID: ${pid}) exited with code ${code}, signal ${signal}`,
       );
       // Even a clean EOF means the live source has stopped.
-      reportFailure(new Error(
-        `FFmpeg stream ended (code ${code}, signal ${signal}): ${errorBuffer.slice(-300).trim()}`,
-      ));
+      reportFailure(
+        new Error(
+          authRejected
+            ? 'Camera rejected RTSP authentication. Check the camera credentials.'
+            : `FFmpeg stream ended (code ${code}, signal ${signal})`,
+        ),
+      );
     });
 
     return processInfo;
@@ -202,7 +219,10 @@ export class FfmpegService implements OnModuleDestroy {
         // Force kill after 1 second if still alive
         const forceTimer = setTimeout(() => {
           try {
-            if (processInfo.process.exitCode === null && processInfo.process.signalCode === null) {
+            if (
+              processInfo.process.exitCode === null &&
+              processInfo.process.signalCode === null
+            ) {
               processInfo.process.kill('SIGKILL');
             }
           } catch {}

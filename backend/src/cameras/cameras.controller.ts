@@ -10,7 +10,10 @@ import {
   HttpCode,
   HttpStatus,
   Query,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
+import { PlaybackAccess } from '../streaming/playback-access';
 import { EventType } from '@prisma/client';
 import { CamerasService } from './cameras.service';
 import { CreateCameraDto } from './dto/create-camera.dto';
@@ -21,7 +24,10 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 @Controller('cameras')
 @UseGuards(JwtAuthGuard)
 export class CamerasController {
-  constructor(private readonly camerasService: CamerasService) {}
+  constructor(
+    private readonly camerasService: CamerasService,
+    private readonly playback: PlaybackAccess,
+  ) {}
 
   @Post()
   async create(
@@ -94,8 +100,12 @@ export class CamerasController {
   async getStream(
     @CurrentUser('userId') userId: string,
     @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.camerasService.getStreamSource(userId, id);
+    const result = await this.camerasService.getStreamSource(userId, id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (result.streamSource) this.playback.grant(id, res);
+    return result;
   }
 
   @Get(':id/events')

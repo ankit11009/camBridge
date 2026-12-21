@@ -11,11 +11,16 @@ describe('StreamingController startup', () => {
 
   function setup() {
     const streaming = {
-      getStreamDirectory: () => '/tmp/streams/test',
-      isStreaming: jest.fn().mockReturnValue(true),
+      getStreamDirectory: jest.fn().mockReturnValue('/tmp/streams/test'),
     };
-    const controller = new StreamingController(streaming as unknown as StreamingService);
-    const response = { destroyed: false, setHeader: jest.fn() };
+    const controller = new StreamingController(
+      streaming as unknown as StreamingService,
+    );
+    const response = {
+      destroyed: false,
+      setHeader: jest.fn(),
+      sendFile: jest.fn(),
+    };
     return { streaming, controller, response };
   }
 
@@ -23,23 +28,33 @@ describe('StreamingController startup', () => {
     jest.useFakeTimers();
     const { controller, response } = setup();
     const exists = jest.spyOn(fs, 'existsSync').mockReturnValue(false);
-    const pipe = jest.fn();
-    jest.spyOn(fs, 'createReadStream').mockReturnValue({ pipe } as any);
-    const pending = controller.getStreamFile('test', 'stream.m3u8', response as any);
-    expect(pipe).not.toHaveBeenCalled();
+    const pending = controller.getStreamFile(
+      'test',
+      'stream.m3u8',
+      response as any,
+    );
+    expect(response.sendFile).not.toHaveBeenCalled();
     exists.mockReturnValue(true);
     await jest.advanceTimersByTimeAsync(100);
     await pending;
-    expect(pipe).toHaveBeenCalledWith(response);
+    expect(response.sendFile).toHaveBeenCalledWith(
+      '/tmp/streams/test/stream.m3u8',
+      { cacheControl: false },
+      expect.any(Function),
+    );
   });
 
   it('stops waiting when the source fails', async () => {
     jest.useFakeTimers();
     const { controller, streaming, response } = setup();
     jest.spyOn(fs, 'existsSync').mockReturnValue(false);
-    const pending = controller.getStreamFile('test', 'stream.m3u8', response as any);
+    const pending = controller.getStreamFile(
+      'test',
+      'stream.m3u8',
+      response as any,
+    );
     const assertion = expect(pending).rejects.toBeInstanceOf(NotFoundException);
-    streaming.isStreaming.mockReturnValue(false);
+    streaming.getStreamDirectory.mockReturnValue(undefined);
     await jest.advanceTimersByTimeAsync(100);
     await assertion;
   });
@@ -48,7 +63,11 @@ describe('StreamingController startup', () => {
     jest.useFakeTimers();
     const { controller, response } = setup();
     jest.spyOn(fs, 'existsSync').mockReturnValue(false);
-    const pending = controller.getStreamFile('test', 'stream.m3u8', response as any);
+    const pending = controller.getStreamFile(
+      'test',
+      'stream.m3u8',
+      response as any,
+    );
     const assertion = expect(pending).rejects.toBeInstanceOf(NotFoundException);
     await jest.advanceTimersByTimeAsync(8000);
     await assertion;

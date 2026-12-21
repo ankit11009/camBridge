@@ -2,11 +2,16 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { FfmpegService } from './ffmpeg.service';
 import * as child_process from 'child_process';
 import { EventEmitter } from 'events';
+import * as fs from 'fs';
+import * as path from 'path';
+import { tmpdir } from 'os';
 
 describe('FfmpegService', () => {
   let service: FfmpegService;
+  let outputDir: string;
 
   beforeEach(async () => {
+    outputDir = fs.mkdtempSync(path.join(tmpdir(), 'cambridge-ffmpeg-'));
     const module: TestingModule = await Test.createTestingModule({
       providers: [FfmpegService],
     }).compile();
@@ -16,6 +21,9 @@ describe('FfmpegService', () => {
 
   afterEach(() => {
     service.onModuleDestroy();
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    fs.rmSync(outputDir, { recursive: true, force: true });
   });
 
   it('should be defined', () => {
@@ -40,7 +48,7 @@ describe('FfmpegService', () => {
     const info = service.startStream(
       'cam-1',
       'rtsp://127.0.0.1:8554/live',
-      '/tmp/streams/cam-1',
+      outputDir,
     );
 
     expect(spySpawn).toHaveBeenCalledWith(
@@ -70,18 +78,93 @@ describe('FfmpegService', () => {
 
     jest.spyOn(child_process, 'spawn').mockReturnValue(mockProcess as any);
 
-    service.startStream(
-      'cam-err',
-      'rtsp://bad-url',
-      '/tmp/streams/cam-err',
-      (err) => {
-        expect(err.message).toBe('FFmpeg crash');
-        done();
-      },
-    );
+    service.startStream('cam-err', 'rtsp://bad-url', outputDir, (err) => {
+      expect(err.message).toContain('FFmpeg process error');
+      done();
+    });
 
     mockProcess.emit('error', new Error('FFmpeg crash'));
   });
+  it('rewrites authenticated loopback hosts and never logs or returns FFmpeg secrets', () => {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 456,
+      stderr: new EventEmitter(),
+      kill: jest.fn(),
+    });
+    const spawn = jest
+      .spyOn(child_process, 'spawn')
+      .mockReturnValue(child as any);
+    const log = jest.spyOn((service as any).logger, 'log');
+    const failed = jest.fn();
+    const url = 'rtsp://viewer:secret@127.0.0.1:8554/live?token=private';
+    const docker = process.env.IS_DOCKER;
+    try {
+      process.env.IS_DOCKER = 'true';
+      service.startStream('cam-1', url, outputDir, failed);
+    } finally {
+      if (docker === undefined) delete process.env.IS_DOCKER;
+      else process.env.IS_DOCKER = docker;
+    }
+    expect(spawn.mock.calls[0][1]).toContain(
+      url.replace('127.0.0.1', 'host.docker.internal'),
+    );
+    child.stderr.emit('data', Buffer.from(`${url}: 401 Unauthorized`));
+    child.emit('exit', 1, null);
+    expect(failed.mock.calls[0][0].message).toContain(
+      'rejected RTSP authentication',
+    );
+    expect(failed.mock.calls[0][0].message).not.toMatch(/secret|private/);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret|private/);
+  });
+
+  it('notifies once when the first playlist is published', async () => {
+    jest.useFakeTimers();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 42,
+      kill: jest.fn(),
+    });
+    jest.spyOn(child_process, 'spawn').mockReturnValue(child as any);
+    const ready = jest.fn();
+    const info = service.startStream(
+      'cam',
+      'rtsp://camera/live',
+      outputDir,
+      jest.fn(),
+      ready,
+    );
+    await jest.advanceTimersByTimeAsync(500);
+    expect(ready).not.toHaveBeenCalled();
+    fs.writeFileSync(info.playlistPath, '#EXTM3U\n');
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a late playlist flushed by the previous FFmpeg process', async () => {
+    jest.useFakeTimers();
+    const child = () =>
+      Object.assign(new EventEmitter(), { pid: 42, kill: jest.fn() });
+    jest
+      .spyOn(child_process, 'spawn')
+      .mockReturnValueOnce(child() as any)
+      .mockReturnValueOnce(child() as any);
+    const ready = jest.fn();
+    const first = service.startStream('cam', 'rtsp://camera/live', outputDir);
+    const retry = service.startStream(
+      'cam',
+      'rtsp://camera/live',
+      outputDir,
+      jest.fn(),
+      ready,
+    );
+    expect(first.outputDir).not.toBe(retry.outputDir);
+    fs.writeFileSync(first.playlistPath, '#EXTM3U\n#EXT-X-ENDLIST\n');
+    await jest.advanceTimersByTimeAsync(500);
+    expect(ready).not.toHaveBeenCalled();
+    fs.writeFileSync(retry.playlistPath, '#EXTM3U\n');
+    await jest.advanceTimersByTimeAsync(500);
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
   it('reports clean source EOF once and ignores exits from replaced streams', () => {
     const makeProcess = () => Object.assign(new EventEmitter(), {
       pid: 123, killed: false, kill: jest.fn(), stderr: new EventEmitter(),
@@ -92,8 +175,8 @@ describe('FfmpegService', () => {
       .mockReturnValueOnce(oldProcess as any)
       .mockReturnValueOnce(newProcess as any);
     const onError = jest.fn();
-    service.startStream('cam-1', 'rtsp://localhost/live', '/tmp/streams/cam-1', onError);
-    service.startStream('cam-1', 'rtsp://localhost/live', '/tmp/streams/cam-1', onError);
+    service.startStream('cam-1', 'rtsp://localhost/live', outputDir, onError);
+    service.startStream('cam-1', 'rtsp://localhost/live', outputDir, onError);
     oldProcess.emit('exit', 1, null);
     expect(service.isStreaming('cam-1')).toBe(true);
     expect(onError).not.toHaveBeenCalled();
@@ -110,7 +193,12 @@ describe('FfmpegService', () => {
     });
     jest.spyOn(child_process, 'spawn').mockReturnValue(process as any);
     const onError = jest.fn();
-    service.startStream('timeout-test', 'rtsp://camera/live', '/tmp/streams/timeout-test', onError);
+    service.startStream(
+      'timeout-test',
+      'rtsp://camera/live',
+      outputDir,
+      onError,
+    );
     await jest.advanceTimersByTimeAsync(15000);
     expect(process.kill).toHaveBeenCalledWith('SIGTERM');
     expect(service.isStreaming('timeout-test')).toBe(false);

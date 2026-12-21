@@ -15,7 +15,9 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
   const [onvifPassword, setOnvifPassword] = useState('');
   const [name, setName] = useState('');
   const [pluginType, setPluginType] = useState<PluginType>('MOCK');
-  const [rtspUrl, setRtspUrl] = useState('rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4');
+  const [rtspUrl, setRtspUrl] = useState('');
+  const [rtspUsername, setRtspUsername] = useState('');
+  const [rtspPassword, setRtspPassword] = useState('');
   const [simulateIntervalMs, setSimulateIntervalMs] = useState('5000');
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -30,6 +32,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
       } else if (pluginType === 'RTSP') {
         connectionConfig = {
           rtspUrl: rtspUrl.trim(),
+          ...(rtspUsername.trim() ? { username: rtspUsername.trim(), password: rtspPassword } : {}),
         };
       } else if (pluginType === 'ONVIF') {
         connectionConfig = {
@@ -54,6 +57,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
   });
 
   const resetAndClose = () => {
+    setRtspUrl(''); setRtspUsername(''); setRtspPassword('');
     setDeviceUrl(''); setOnvifUsername(''); setOnvifPassword('');
     setName('');
     setPluginType('MOCK');
@@ -67,15 +71,38 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
       setErrorMessage('Camera name is required');
       return;
     }
+    if (pluginType === 'RTSP') {
+      try {
+        const url = new URL(rtspUrl.trim());
+        if (!['rtsp:', 'rtsps:'].includes(url.protocol) || !url.hostname) throw new Error();
+        if ((url.username || url.password) && (rtspUsername.trim() || rtspPassword)) {
+          setErrorMessage('Choose one place for credentials. Clear the URL credentials or the separate fields.');
+          return;
+        }
+      } catch {
+        setErrorMessage('Enter a valid rtsp:// or rtsps:// URL with a camera host.');
+        return;
+      }
+      if (rtspPassword && !rtspUsername.trim()) {
+        setErrorMessage('Enter a username for the RTSP password.');
+        return;
+      }
+    }
     setErrorMessage('');
     createMutation.mutate();
+  };
+
+  const choosePreset = (url: string) => {
+    setRtspUrl(url);
+    setRtspUsername('');
+    setRtspPassword('');
   };
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-[#FFFFFF] border border-[#DCE3D9] rounded-2xl max-w-md w-full p-6 shadow-sm relative animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-[#FFFFFF] border border-[#DCE3D9] rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-sm relative animate-in fade-in zoom-in-95 duration-150">
         <button
           onClick={resetAndClose}
           className="absolute top-5 right-5 text-[#617166] hover:text-[#253D2C] p-1 rounded-lg hover:bg-[#EDF1EA] transition-colors"
@@ -153,24 +180,34 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
               </div>
               <input
                 type="text"
+                required
+                aria-label="RTSP Stream URL"
                 value={rtspUrl}
                 onChange={(e) => setRtspUrl(e.target.value)}
                 placeholder="rtsp://localhost:8554/webcam"
                 className="w-full px-3 py-1.5 bg-[#FFFFFF] border border-[#DCE3D9] rounded text-xs text-[#253D2C] font-sans focus:outline-none focus:border-cyan-500"
               />
+              <div className="grid grid-cols-2 gap-2 text-xs text-[#253D2C]">
+                <label>RTSP username
+                  <input value={rtspUsername} onChange={e => setRtspUsername(e.target.value)} autoComplete="off" placeholder="Optional" className="block w-full p-2 border rounded mt-1" />
+                </label>
+                <label>RTSP password
+                  <input type="password" value={rtspPassword} onChange={e => setRtspPassword(e.target.value)} autoComplete="new-password" placeholder="Optional" className="block w-full p-2 border rounded mt-1" />
+                </label>
+              </div>
               <div className="space-y-1 pt-1">
                 <div className="text-[11px] text-[#617166]">Quick Presets:</div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setRtspUrl('rtsp://localhost:8554/webcam')}
+                    onClick={() => choosePreset('rtsp://localhost:8554/webcam')}
                     className="px-2 py-0.5 rounded text-[10px] bg-cyan-950/80 border border-cyan-800/60 text-[#38646A] hover:bg-cyan-900/90 transition-colors"
                   >
                     📹 MediaMTX Webcam
                   </button>
                   <button
                     type="button"
-                    onClick={() => setRtspUrl('rtsp://localhost:8554/sample')}
+                    onClick={() => choosePreset('rtsp://localhost:8554/sample')}
                     className="px-2 py-0.5 rounded text-[10px] bg-[#EDF1EA] border border-[#DCE3D9] text-[#253D2C] hover:bg-[#EDF1EA] transition-colors"
                   >
                     🎬 MediaMTX Sample
@@ -178,7 +215,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
                   <button
                     type="button"
                     onClick={() =>
-                      setRtspUrl('rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4')
+                      choosePreset('rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4')
                     }
                     className="px-2 py-0.5 rounded text-[10px] bg-[#EDF1EA] border border-[#DCE3D9] text-[#253D2C] hover:bg-[#EDF1EA] transition-colors"
                   >

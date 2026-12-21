@@ -1,3 +1,4 @@
+import { StreamingService } from '../streaming/streaming.service';
 import {
   BadRequestException,
   Injectable,
@@ -42,6 +43,7 @@ export class DetectionService implements OnModuleDestroy {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly streaming: StreamingService,
     private readonly eventsService: EventsService,
     @Optional() private readonly recordingsService?: RecordingsService,
     @Optional() private readonly config?: ConfigService,
@@ -196,16 +198,13 @@ export class DetectionService implements OnModuleDestroy {
         return;
       }
 
-      const streamDir = path.join(
-        this.config?.get<string>('STREAMS_PATH') ||
-          path.join(process.cwd(), 'streams'),
-        cameraId,
-      );
-      const m3u8Path = path.join(streamDir, 'stream.m3u8');
+      const streamDir = this.streaming.getStreamDirectory(cameraId);
+      const m3u8Path = streamDir && path.join(streamDir, 'stream.m3u8');
       let frameCaptured = false;
-      const snapshotPath = path.join(streamDir, `auto_snapshot_${sessionId}.jpg`);
+      const snapshotPath =
+        streamDir && path.join(streamDir, `auto_snapshot_${sessionId}.jpg`);
 
-      if (fs.existsSync(m3u8Path)) {
+      if (m3u8Path && snapshotPath && fs.existsSync(m3u8Path)) {
         try {
           await this.extractFrame(m3u8Path, snapshotPath);
           frameCaptured = fs.existsSync(snapshotPath);
@@ -217,7 +216,7 @@ export class DetectionService implements OnModuleDestroy {
       }
 
       const detections = await this.runDetectionInference(
-        frameCaptured ? snapshotPath : null,
+        frameCaptured && snapshotPath ? snapshotPath : null,
         camera.pluginType,
         sessionState.zone,
       );
@@ -280,16 +279,12 @@ export class DetectionService implements OnModuleDestroy {
     this.logger.log(`Detecting people with YOLO on live camera feed for ${cameraId}`);
 
     // Grab frame from live HLS stream or generate snapshot buffer
-    const streamDir = path.join(
-      this.config?.get<string>('STREAMS_PATH') ||
-        path.join(process.cwd(), 'streams'),
-      cameraId,
-    );
-    const m3u8Path = path.join(streamDir, 'stream.m3u8');
+    const streamDir = this.streaming.getStreamDirectory(cameraId);
+    const m3u8Path = streamDir && path.join(streamDir, 'stream.m3u8');
     let frameCaptured = false;
-    const snapshotPath = path.join(streamDir, 'snapshot.jpg');
+    const snapshotPath = streamDir && path.join(streamDir, 'snapshot.jpg');
 
-    if (fs.existsSync(m3u8Path)) {
+    if (m3u8Path && snapshotPath && fs.existsSync(m3u8Path)) {
       try {
         await this.extractFrame(m3u8Path, snapshotPath);
         frameCaptured = fs.existsSync(snapshotPath);
@@ -302,7 +297,7 @@ export class DetectionService implements OnModuleDestroy {
 
     // Detect people with YOLO pipeline
     const detections = await this.runDetectionInference(
-      frameCaptured ? snapshotPath : null,
+      frameCaptured && snapshotPath ? snapshotPath : null,
       camera.pluginType,
       this.detectionStates.get(cameraId)?.zone,
     );
