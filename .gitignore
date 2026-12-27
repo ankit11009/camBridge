@@ -61,3 +61,5 @@ auto.crt
 auto.key
 *.key
 *.pem
+.env.relay
+/backups/

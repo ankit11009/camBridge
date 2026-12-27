@@ -1,7 +1,11 @@
 // Test only against an isolated instance with a disposable database.
 // Deletes only the test cameras. Do not run against user footage.
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
+const fs = require('node:fs');
+const snapshot = process.env.SMOKE_SNAPSHOT;
+const fingerprint = async (response) => createHash('sha256')
+  .update(new Uint8Array(await response.arrayBuffer())).digest('hex');
 const { io } = require('socket.io-client');
 const { setTimeout: delay } = require('node:timers/promises');
 const base = process.env.SMOKE_URL || 'http://127.0.0.1:5004';
@@ -28,6 +32,17 @@ const connect = (token) => new Promise((resolve, reject) => {
 async function smoke() {
   const health = await (await api('/health')).json();
   assert.equal(health.database, 'connected');
+  if (snapshot && fs.existsSync(snapshot)) {
+    const {email, password, route, url, hash} = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+    const {accessToken} = await (await api('/auth/login', null, 'POST', {email, password})).json();
+    await api(route, accessToken);
+    assert.equal(await fingerprint(await api(url, accessToken)), hash);
+    const connection = await (await api(route + '/connect', accessToken, 'POST')).json();
+    assert.equal(connection.status, 'CONNECTED');
+    await api(route + '/disconnect', accessToken, 'POST');
+    console.log('PASS restored login, byte-identical clip and encrypted camera settings');
+    return;
+  }
   const credentials = () => ({
     email: randomUUID() + '@example.test', password: randomUUID(),
     registrationCode: process.env.REGISTRATION_CODE,
@@ -96,6 +111,13 @@ async function smoke() {
   await api(route + '/disconnect', owner, 'POST');
   await api(playlist, owner, 'GET', undefined, 404);
   console.log('PASS event recording, WebSocket isolation and disconnect');
+  if (snapshot) {
+    fs.writeFileSync(snapshot, JSON.stringify({
+      email:first.email, password:first.password, route, url,
+      hash:await fingerprint(await api(url, owner)),
+    }), {flag:'wx', mode:0o600});
+    cameras.length = 0; // Keep this disposable fixture for the restore rehearsal.
+  }
 }
 smoke().finally(async () => {
   sockets.forEach(s => s.disconnect());
