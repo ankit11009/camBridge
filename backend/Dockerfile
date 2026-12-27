@@ -15,7 +15,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY assets ./assets
-COPY scripts ./scripts
+COPY scripts/detect.py scripts/requirements.txt scripts/test_detect.py ./scripts/
 COPY package.json docker-entrypoint.sh ./
 RUN mkdir -p /data/recordings /app/streams && chown node:node /data/recordings /app/streams
 USER node

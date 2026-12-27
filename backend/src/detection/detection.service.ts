@@ -38,6 +38,7 @@ export interface CameraDetectionStatus {
 @Injectable()
 export class DetectionService implements OnModuleDestroy {
   private readonly logger = new Logger(DetectionService.name);
+  private activeDetectors = 0;
   private readonly activeMonitors = new Map<string, NodeJS.Timeout>();
   private readonly zonePresence = new Map<
     string,
@@ -457,6 +458,11 @@ export class DetectionService implements OnModuleDestroy {
         'No video frame available. Connect the camera and wait for its stream, or check that the recording exists.',
       );
     }
+    if (this.activeDetectors >= 2)
+      throw new ServiceUnavailableException(
+        'Detector busy. Retry after the current samples finish.',
+      );
+    this.activeDetectors++;
     const externalScript = path.join(process.cwd(), 'scripts', 'detect.py');
     try {
       return await this.invokeExternalDetector(externalScript, framePath, zone);
@@ -465,6 +471,8 @@ export class DetectionService implements OnModuleDestroy {
       throw new ServiceUnavailableException(
         'YOLO unavailable. Install scripts/requirements.txt, run scripts/setup_detector.py, and check DETECTION_PYTHON / DETECTION_MODEL.',
       );
+    } finally {
+      this.activeDetectors--;
     }
   }
 

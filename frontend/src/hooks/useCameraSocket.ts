@@ -38,7 +38,7 @@ export function useCameraSocket(activeCameraId?: string) {
         useNotificationStore.getState().addNotification({
           type: 'error',
           title: 'Camera Connection Error',
-          message: `Camera ${data.cameraId.slice(0, 8)} failed to connect or stopped receiving video. The attempt has stopped; check the camera and retry.`,
+          message: `Camera ${data.cameraId.slice(0, 8)} failed to connect or stopped receiving video. Check the camera and network. Dropped feeds are retried automatically.`,
         });
       } else if (changed && data.status === 'CONNECTED') {
         useNotificationStore.getState().addNotification({

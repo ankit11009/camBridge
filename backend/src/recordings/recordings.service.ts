@@ -59,12 +59,6 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
-    // An unclosed clip from a previous process must never appear as live.
-    await this.prisma.recording?.updateMany?.({
-      where: { endedAt: null },
-      data: { endedAt: new Date(), failed: true },
-    });
-
     // Run initial cleanup of expired recordings and schedule daily cleanup
     await this.cleanUpOldRecordings().catch((err) => {
       this.logger.warn(
@@ -415,8 +409,7 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     });
     if (
       !record ||
-      !fs.existsSync(filePath) ||
-      fs.realpathSync(filePath) !== filePath
+      (await fs.promises.realpath(filePath).catch(() => null)) !== filePath
     )
       return null;
     return filePath;

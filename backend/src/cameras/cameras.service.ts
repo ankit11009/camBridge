@@ -39,6 +39,11 @@ export class CamerasService {
 
   async restoreConnections() {
     // Single-instance deployment. A persisted status alone is not live footage.
+    // Recorders from the previous process cannot be resumed.
+    await this.prisma.recording.updateMany({
+      where: { endedAt: null },
+      data: { endedAt: new Date(), failed: true },
+    });
     const stale = {
       status: { in: [CameraStatus.CONNECTED, CameraStatus.CONNECTING] },
     };
