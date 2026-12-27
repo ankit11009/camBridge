@@ -1,14 +1,18 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-
+permissions:
+  contents: read
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
     services:
       postgres:
         image: postgres:16
@@ -19,39 +23,60 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 5s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - working-directory: backend
-        run: npm ci
-      - working-directory: backend
-        run: npx prisma migrate deploy
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/test
-      - working-directory: backend
-        run: npm run lint
-      - working-directory: backend
-        run: npm test
-      - working-directory: backend
-        run: npm run build
-
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npx prisma migrate deploy
+      - run: npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: npm run lint && npm run build
+      - run: npm test -- --runInBand
+      - run: npm run test:e2e -- --runInBand
+      - name: Exercise a running API with real PostgreSQL and FFmpeg
+        run: |
+          node dist/src/main.js &
+          api=$!
+          trap 'kill "$api" || true' EXIT
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:5004/health
+          node scripts/smoke.cjs
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - working-directory: frontend
-        run: npm ci
-      - working-directory: frontend
-        run: npm run lint
-      - working-directory: frontend
-        run: npm test
-      - working-directory: frontend
-        run: npm run build
+          node-version: 22
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint && npm test && npm run build
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check isolated production deployment over HTTPS
+        env:
+          BACKEND_TARGET: runtime
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          sh scripts/init-private.sh
+          compose() { docker compose -p cambridge-ci -f docker-compose.prod.yml --env-file .env.production "$@"; }
+          trap 'compose down -v' EXIT
+          compose up -d --build --wait --wait-timeout 180
+          curl --cacert certs/fullchain.pem -fsS https://127.0.0.1:8443/health | grep -q connected
+          curl --cacert certs/fullchain.pem -fsS -H 'Accept: text/html' https://127.0.0.1:8443/cameras/demo | grep -q 'id="root"'
+          test "$(curl --cacert certs/fullchain.pem -s -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/cameras)" = 401
