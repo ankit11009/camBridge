@@ -27,8 +27,11 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /app/.venv \
-    && .venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
-    && .venv/bin/pip install --no-cache-dir -r scripts/requirements.txt \
+    && .venv/bin/pip install --no-cache-dir --upgrade pip \
+    && .venv/bin/pip download --no-cache-dir --only-binary=:all: --no-deps --dest /tmp/cpu \
+        --index-url https://download.pytorch.org/whl/cpu torch==2.16.0 torchvision==0.29.2 \
+    && .venv/bin/pip install --no-cache-dir /tmp/cpu/*.whl -r scripts/requirements.txt \
+    && rm -rf /tmp/cpu \
     && mkdir models && curl -fLSs https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt -o models/yolo11n.pt \
     && echo '0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1  models/yolo11n.pt' | sha256sum -c -
 ENV OMP_NUM_THREADS=2

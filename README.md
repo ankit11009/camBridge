@@ -70,8 +70,9 @@ Vite proxies API, media and WebSocket requests to port 5004. Leave the Vite orig
 
 ~~~sh
 python3 -m venv .venv
-.venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
-.venv/bin/pip install -r scripts/requirements.txt
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip download --only-binary=:all: --no-deps --dest .venv/cpu --index-url https://download.pytorch.org/whl/cpu torch==2.16.0 torchvision==0.29.2
+.venv/bin/pip install .venv/cpu/*.whl -r scripts/requirements.txt
 .venv/bin/python scripts/setup_detector.py
 .venv/bin/python -m unittest discover -s scripts
 ~~~
