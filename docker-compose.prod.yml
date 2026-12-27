@@ -1,7 +1,13 @@
 # Standalone. Never merge with the development file.
+x-log-policy: &logs
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
 services:
   postgres:
     image: postgres:16
+    logging: *logs
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?required}
@@ -19,6 +25,7 @@ services:
       context: ./backend
       target: ${BACKEND_TARGET:-detector}
     init: true
+    logging: *logs
     restart: unless-stopped
     stop_grace_period: 35s
     security_opt: ["no-new-privileges:true"]
@@ -48,6 +55,7 @@ services:
       retries: 20
   frontend:
     build: ./frontend
+    logging: *logs
     restart: unless-stopped
     depends_on:
       backend:
@@ -57,7 +65,7 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/cambridge-listener.conf:ro
       - ./certs:/etc/nginx/certs:ro
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://127.0.0.1/health | grep -q connected"]
+      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://127.0.0.1/health | grep -q '\"database\":\"connected\"'"]
       interval: 10s
       timeout: 5s
       retries: 10

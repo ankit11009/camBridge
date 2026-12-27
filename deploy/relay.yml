@@ -1,0 +1,14 @@
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: false
+webrtc: false
+srt: false
+hls: false
+moq: false
+api: false
+authMethod: internal
+authInternalUsers: []
+paths:
+  webcam:
+    source: publisher
+    overridePublisher: false

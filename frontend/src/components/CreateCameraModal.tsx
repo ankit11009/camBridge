@@ -131,7 +131,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
             <div className="p-3 bg-[#F8F4EB] border border-[#DCE3D9] rounded-lg space-y-2">
               <div className="flex items-center gap-1.5 text-xs text-[#66516F] font-medium">
                 <Sparkles className="w-3.5 h-3.5" />
-                Mock Camera Options
+                Sample video only. This does not access your webcam.
               </div>
               <div>
                 <label className="block text-[11px] text-[#617166] mb-1">Simulation Interval (ms)</label>
@@ -155,10 +155,10 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
                 type="password" autoComplete="off" required
                 value={rtspUrl}
                 onChange={(e) => setRtspUrl(e.target.value)}
-                placeholder="rtsp://localhost:8554/webcam"
+                placeholder="rtsp://192.168.1.35:554/live"
                 className="w-full px-3 py-1.5 bg-[#FFFFFF] border border-[#DCE3D9] rounded text-xs text-[#253D2C] font-sans focus:outline-none focus:border-cyan-500"
               />
-              <p className="text-xs text-[#617166]">Use the address reachable from the server, for example rtsp://192.168.1.35:554/live.</p>
+              <p className="text-xs text-[#617166]">Use a private address the server can reach or paste the relay reader URL. On a remote server, localhost points to the server container.</p>
             </div>
           )}
 

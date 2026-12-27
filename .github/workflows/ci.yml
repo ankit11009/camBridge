@@ -72,9 +72,9 @@ jobs:
           cp .env.example .env
           docker compose config --quiet
           sh scripts/init-private.sh
-          compose() { docker compose -p cambridge-ci -f docker-compose.prod.yml --env-file .env.production "$@"; }
+          compose() { docker compose -p cambridge-private -f docker-compose.prod.yml --env-file .env.production "$@"; }
           trap 'compose down -v' EXIT
-          compose up -d --build --wait --wait-timeout 240
+          sh scripts/deploy-private.sh
           compose exec -T backend .venv/bin/python -m unittest discover -s scripts
           compose exec -T backend .venv/bin/python - <<'PY'
           from pathlib import Path
@@ -87,3 +87,57 @@ jobs:
           curl --cacert certs/fullchain.pem -fsS https://127.0.0.1:8443/health | grep -q connected
           curl --cacert certs/fullchain.pem -fsS -H 'Accept: text/html' https://127.0.0.1:8443/cameras/demo | grep -q 'id="root"'
           test "$(curl --cacert certs/fullchain.pem -s -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/cameras)" = 401
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Rehearse an upgrade and recovery with a disposable RTSP publisher
+        run: |
+          set -eu
+          # Disposable, isolated GitHub-hosted runner only.
+          test "${{ runner.environment }}" = github-hosted
+          BACKEND_TARGET=runtime sh scripts/init-private.sh
+          python3 scripts/private.py enable-relay
+          compose() {
+            docker compose -p cambridge-private -f docker-compose.prod.yml -f docker-compose.relay.yml \
+              --env-file .env.production --env-file .env.relay "$@"
+          }
+          cleanup() {
+            if [ -n "${publisher:-}" ]; then kill "$publisher" 2>/dev/null || true; fi
+            compose down --volumes
+          }
+          trap cleanup EXIT
+          sh scripts/deploy-private.sh
+          export SMOKE_SNAPSHOT="$RUNNER_TEMP/fixture.json"
+          export SMOKE_URL=https://127.0.0.1:8443
+          export NODE_EXTRA_CA_CERTS="$PWD/certs/fullchain.pem"
+          export SMOKE_RTSP="$(python3 scripts/private.py reader-url)"
+          export REGISTRATION_CODE="$(python3 scripts/private.py registration-code)"
+          publish() {
+            python3 scripts/private.py publisher-key | sh scripts/publish-rtsp.sh --test &
+            publisher=$!
+            sleep 4
+            kill -0 "$publisher"
+          }
+          publish
+          node backend/scripts/smoke.cjs
+          # Replace the API container and confirm that Nginx still reaches it.
+          compose rm -s -f backend
+          sh scripts/deploy-private.sh
+          node backend/scripts/smoke.cjs
+          python3 scripts/private.py backup "$RUNNER_TEMP/snapshot"
+          if python3 scripts/private.py restore "$RUNNER_TEMP/snapshot"; then
+            echo "Unexpectedly accepted an existing volume"; exit 1
+          fi
+          compose down --volumes
+          wait "$publisher" || true
+          python3 scripts/private.py restore "$RUNNER_TEMP/snapshot"
+          sh scripts/deploy-private.sh
+          publish
+          node backend/scripts/smoke.cjs

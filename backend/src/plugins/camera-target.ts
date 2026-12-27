@@ -17,6 +17,13 @@ export function cameraTarget(raw: string, protocols: string[]) {
     throw new BadRequestException('Invalid camera address');
   }
   if (process.env.NODE_ENV === 'production') {
+    // Only accept this exact Docker service endpoint when the operator opted in.
+    // MediaMTX verifies the per-installation read credential.
+    if (
+      process.env.WEBCAM_RELAY_ENABLED === '1' &&
+      /^rtsp:\/\/reader:[0-9a-f]{64}@webcam:8554\/webcam$/.test(raw)
+    )
+      return url;
     const allowed = process.env.CAMERA_HOSTS?.split(',').map((host) =>
       host.trim(),
     );

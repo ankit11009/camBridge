@@ -47,6 +47,20 @@ describe('Private installation settings', () => {
         cameraTarget('rtsp://device.local/live', ['rtsp:']),
       ).toThrow();
       expect(() => cameraTarget('http://192.168.1.12/', ['rtsp:'])).toThrow();
+      const relay = 'rtsp://reader:' + 'a'.repeat(64) + '@webcam:8554/webcam';
+      expect(() => cameraTarget(relay, ['rtsp:'])).toThrow();
+      process.env.WEBCAM_RELAY_ENABLED = '1';
+      expect(cameraTarget(relay, ['rtsp:']).hostname).toBe('webcam');
+      for (const invalid of [
+        relay.replace('reader', 'publisher'),
+        relay.replace('8554', '443'),
+        relay.replace('@webcam', '@other'),
+        relay + '?source=other',
+        relay + '/other',
+      ]) {
+        expect(() => cameraTarget(invalid, ['rtsp:'])).toThrow();
+      }
+      expect(() => cameraTarget(relay, ['http:'])).toThrow();
     } finally {
       process.env = previous;
     }

@@ -4,3 +4,9 @@ dist
 */dist
 .env
 .git
+
+.env.*
+certs/
+backups/
+*.key
+*.pem
