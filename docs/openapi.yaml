@@ -1,0 +1,1059 @@
+openapi: 3.0.3
+info:
+  title: CamBridge API
+  version: 1.0.0
+  description: Use a trusted private HTTPS origin. Only the camera owner can fetch its events and media.
+    Socket.IO uses the access token separately.
+servers:
+- url: /
+security:
+- bearer: []
+paths:
+  /health:
+    get:
+      tags:
+      - Health
+      summary: Check the API and PostgreSQL connection
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        default:
+          description: An invalid request, policy limit or service failure
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /auth/register:
+    post:
+      tags:
+      - Session
+      summary: Create an account
+      security: []
+      description: Also sets HTTP-only cookies scoped to /streams and /recordings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: An invalid request, policy limit or service failure
+  /auth/login:
+    post:
+      tags:
+      - Session
+      summary: Start a session
+      security: []
+      description: Also sets HTTP-only cookies scoped to /streams and /recordings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: An invalid request, policy limit or service failure
+  /auth/refresh:
+    post:
+      tags:
+      - Session
+      summary: Renew tokens
+      security: []
+      description: Also sets HTTP-only cookies scoped to /streams and /recordings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresh'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tokens'
+        default:
+          description: An invalid request, policy limit or service failure
+  /auth/logout:
+    post:
+      tags:
+      - Session
+      summary: Clear both browser media cookies
+      security: []
+      description: Discard tokens on the client. Previously issued tokens remain valid until expiry.
+      responses:
+        '204':
+          description: Success
+        default:
+          description: An invalid request, policy limit or service failure
+  /auth/me:
+    get:
+      tags:
+      - Session
+      summary: Read the current account
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Missing or expired credentials
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras:
+    get:
+      tags:
+      - Cameras
+      summary: List your cameras
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Camera'
+        '401':
+          description: Missing or expired credentials
+        default:
+          description: An invalid request, policy limit or service failure
+    post:
+      tags:
+      - Cameras
+      summary: Add a camera
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewCamera'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Camera'
+        '401':
+          description: Missing or expired credentials
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/discover:
+    get:
+      tags:
+      - Cameras
+      summary: Run ONVIF discovery on the server network
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Device'
+        '401':
+          description: Missing or expired credentials
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Cameras
+      summary: Read camera details
+      description: Request application/json. Browser navigation to this path loads the frontend.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Camera'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+    patch:
+      tags:
+      - Cameras
+      summary: Edit camera settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditCamera'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Camera'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+    delete:
+      tags:
+      - Cameras
+      summary: Remove the camera, events and saved clips
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  id:
+                    type: string
+                    format: uuid
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/connect:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Cameras
+      summary: Start live video
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CameraState'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/disconnect:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Cameras
+      summary: Stop the camera and cancel reconnection
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CameraState'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/status:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Cameras
+      summary: Read plugin status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CameraState'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/stream:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Cameras
+      summary: Get the live stream source
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CameraState'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/events:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Events
+      summary: Read recent events in descending time order
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 50
+          description: Capped at 100.
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - STATUS
+          - MOTION
+          - DETECTION
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Searches the limited result set.
+      - name: startDate
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: endDate
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Event'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/events/trigger:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Events
+      summary: Simulate an event
+      description: MOTION requests a 15-second clip when idle. The event response does not guarantee
+        a recording succeeded.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Simulation'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/recordings:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Clips
+      summary: List recording metadata
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Clip'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/recordings/start:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Clips
+      summary: Start a recording
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Clip'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/recordings/stop:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Clips
+      summary: Stop a recording
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Clip'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/detect:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Detection
+      summary: Analyze one live frame
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/recordings/{recordingId}/detect:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: recordingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Detection
+      summary: Analyze one recorded frame
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/detection/toggle:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Detection
+      summary: Configure person detection until the next restart
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MonitorSettings'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Monitor'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /cameras/{id}/detection/status:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Detection
+      summary: Check person detection status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Monitor'
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+  /streams/{cameraId}/{file}:
+    parameters:
+    - name: cameraId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: file
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      tags:
+      - Media
+      summary: Read stream.m3u8 or one of its referenced segments
+      responses:
+        '200':
+          description: Success
+          content:
+            application/vnd.apple.mpegurl:
+              schema:
+                type: string
+                format: binary
+            video/mp2t:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+      security:
+      - bearer: []
+      - mediaCookie: []
+  /recordings/{cameraId}/{file}:
+    parameters:
+    - name: cameraId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: file
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      tags:
+      - Media
+      summary: Play the MP4 returned in videoUrl
+      responses:
+        '200':
+          description: Success
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Missing or expired credentials
+        '404':
+          description: Resource not found or unavailable to this user
+        default:
+          description: An invalid request, policy limit or service failure
+        '206':
+          description: Partial video content
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '416':
+          description: Range not satisfiable
+      security:
+      - bearer: []
+      - mediaCookie: []
+      parameters:
+      - name: Range
+        in: header
+        required: false
+        schema:
+          type: string
+          example: bytes=0-1023
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    mediaCookie:
+      type: apiKey
+      in: cookie
+      name: cb_media
+  schemas:
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+        database:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    Login:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+      required:
+      - email
+      - password
+    Registration:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 10
+          description: Limit to 72 UTF-8 bytes.
+        registrationCode:
+          type: string
+          writeOnly: true
+          description: Required in production.
+      required:
+      - email
+      - password
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Tokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+    Session:
+      allOf:
+      - $ref: '#/components/schemas/Tokens'
+      - type: object
+        properties:
+          user:
+            $ref: '#/components/schemas/User'
+    Refresh:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+      required:
+      - refreshToken
+    Connection:
+      type: object
+      properties:
+        rtspUrl:
+          type: string
+          writeOnly: true
+        deviceUrl:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+          writeOnly: true
+      description: For MOCK use an empty object. For RTSP supply rtspUrl. For ONVIF use deviceUrl and
+        camera credentials. Configure permitted IPs on the server first.
+    NewCamera:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        pluginType:
+          type: string
+          enum:
+          - MOCK
+          - RTSP
+          - ONVIF
+        connectionConfig:
+          $ref: '#/components/schemas/Connection'
+      required:
+      - name
+      - pluginType
+      example:
+        name: Test camera
+        pluginType: MOCK
+        connectionConfig: {}
+    EditCamera:
+      type: object
+      properties:
+        name:
+          type: string
+        connectionConfig:
+          $ref: '#/components/schemas/Connection'
+    Camera:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        pluginType:
+          type: string
+          enum:
+          - MOCK
+          - RTSP
+          - ONVIF
+        connectionConfig:
+          type: object
+          description: Redacted configuration. Omit unchanged passwords when editing.
+        status:
+          type: string
+          enum:
+          - UNKNOWN
+          - CONNECTING
+          - CONNECTED
+          - DISCONNECTED
+          - ERROR
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+        recordingStartedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CameraState:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - UNKNOWN
+          - CONNECTING
+          - CONNECTED
+          - DISCONNECTED
+          - ERROR
+        streamSource:
+          type: object
+          properties:
+            url:
+              type: string
+            protocol:
+              type: string
+          nullable: true
+    Device:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        metadata:
+          type: object
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        cameraId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - STATUS
+          - MOTION
+          - DETECTION
+        payload:
+          type: object
+        createdAt:
+          type: string
+          format: date-time
+    Simulation:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - STATUS
+          - MOTION
+          - DETECTION
+          default: MOTION
+        payload:
+          type: object
+    Clip:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        cameraId:
+          type: string
+          format: uuid
+        filePath:
+          type: string
+        videoUrl:
+          type: string
+        failed:
+          type: boolean
+        duration:
+          type: integer
+          nullable: true
+          description: Elapsed seconds at completion.
+        sizeBytes:
+          type: integer
+          nullable: true
+        trigger:
+          type: string
+          enum:
+          - MANUAL
+          - EVENT
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    Zone:
+      type: object
+      properties:
+        x:
+          type: number
+          minimum: 0
+          maximum: 1
+        y:
+          type: number
+          minimum: 0
+          maximum: 1
+        width:
+          type: number
+          minimum: 0.001
+          maximum: 1
+        height:
+          type: number
+          minimum: 0.001
+          maximum: 1
+      required:
+      - x
+      - y
+      - width
+      - height
+      description: Normalized coordinates from the top left. The rectangle must fit within the frame.
+    MonitorSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        intervalMs:
+          type: integer
+          minimum: 2000
+          maximum: 30000
+          default: 2000
+        zone:
+          $ref: '#/components/schemas/Zone'
+      required:
+      - enabled
+    Monitor:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        running:
+          type: boolean
+        personCount:
+          type: integer
+        intervalMs:
+          type: integer
+        zone:
+          $ref: '#/components/schemas/Zone'
+        lastDetectedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastDetection:
+          type: object
+          nullable: true
+        error:
+          type: string
+          nullable: true

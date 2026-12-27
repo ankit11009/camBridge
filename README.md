@@ -6,6 +6,10 @@ CamBridge is a single-host camera dashboard for a private network. Add an RTSP c
 
 **Existing installation?** Read [the upgrade and backup notes](docs/operations.md#upgrading-a-database-created-by-prisma-db-push) before starting this version. The database now uses versioned migrations. Keep the original encryption key.
 
+![CamBridge dashboard with a test RTSP publisher and two simulated devices](docs/dashboard.jpg)
+
+[Installation and upgrades](docs/operations.md) · [OpenAPI contract](docs/openapi.yaml) · [Test results and remaining work](docs/verification.md)
+
 ## Try it locally
 
 Install Docker with the Compose plugin. Run these commands in a fresh directory.
@@ -43,6 +47,12 @@ flowchart TD
 - The player receives video-only HLS with one-second target segments. Latency varies with your camera, server and browser. Live capture remuxes the HLS video into MP4. FFprobe checks the video track before playback. Failed captures stay marked as failed.
 - Manual recording and a simulated MOTION event are separate ways to start a clip. The event requests a 15-second recording if the camera is idle. The simulation uses sample footage. CamBridge does not implement continuous archival recording or ingest vendor motion alarms.
 - Optional person detection samples one frame at a time. Drag a rectangle on a captured frame, then select **Start Detection**. The bottom-center of a person's box must fall in the zone. Entry, presence reminders and two consecutive empty samples drive the timeline. This measures occupancy. Manual analysis samples one frame per request. Monitor settings reset on restart.
+
+## Connecting a client
+
+Import the [OpenAPI 3.0 specification](docs/openapi.yaml) into an API client and set the server to your private origin. Send the access token in the Authorization header using the Bearer scheme. For camera details request application/json. For native media playback use the same origin so the browser can attach the scoped media cookies.
+
+For real-time updates, connect a Socket.IO client with the access token in `auth.token`. Listen for `camera:status` and `camera:event`. After a token refresh reconnect with the new access token. Query the camera timeline after reconnecting to recover missed events.
 
 ## Development outside Docker
 
