@@ -74,6 +74,7 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
+        xhrSetup: xhr => { xhr.withCredentials = true; },
         lowLatencyMode: true,
         backBufferLength: 10,
         maxBufferLength: 4,
@@ -175,7 +176,7 @@ export const LiveVideoPlayer: React.FC<LiveVideoPlayerProps> = ({
       className={`relative group bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl aspect-video flex items-center justify-center ${className}`}
     >
       {/* Video Element */}
-      <video
+      <video crossOrigin="use-credentials"
         ref={videoRef}
         data-testid="video-element"
         data-camera-id={cameraId}

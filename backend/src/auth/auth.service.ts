@@ -1,5 +1,10 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import {
+  Injectable,
+  UnauthorizedException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
+import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { UsersService, UserWithoutPassword } from '../users/users.service';
@@ -26,6 +31,11 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
+    const code = this.configService.get<string>('REGISTRATION_CODE');
+    if (code && code !== dto.registrationCode)
+      throw new ForbiddenException('A valid registration code is required');
+    if (Buffer.byteLength(dto.password) > 72)
+      throw new BadRequestException('Password exceeds 72 bytes');
     const user = await this.usersService.createUser(dto.email, dto.password);
     const tokens = await this.generateTokens(user.id, user.email);
 
@@ -107,11 +117,11 @@ export class AuthService {
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {
         secret: accessSecret,
-        expiresIn: accessExpiresIn,
+        expiresIn: accessExpiresIn as JwtSignOptions['expiresIn'],
       }),
       this.jwtService.signAsync(payload, {
         secret: refreshSecret,
-        expiresIn: refreshExpiresIn,
+        expiresIn: refreshExpiresIn as JwtSignOptions['expiresIn'],
       }),
     ]);
 

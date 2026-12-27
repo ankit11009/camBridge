@@ -1,5 +1,6 @@
-import { useEffect, useRef, useCallback } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { useEffect, useCallback } from 'react';
+import { useAuthStore } from '../store/authStore';
+import { io } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { Camera, CameraStatus } from '../api/cameras.api';
 import { useNotificationStore } from '../store/notificationStore';
@@ -17,7 +18,7 @@ export interface CameraStatusPayload {
 
 export function useCameraSocket(activeCameraId?: string) {
   const queryClient = useQueryClient();
-  const socketRef = useRef<Socket | null>(null);
+  const token = useAuthStore(state => state.accessToken);
 
   const updateCache = useCallback(
     (data: CameraStatusPayload) => {
@@ -75,15 +76,20 @@ export function useCameraSocket(activeCameraId?: string) {
   );
 
   useEffect(() => {
+    if (!token) return;
     const socket = io(WS_URL, {
+      auth: { token },
       transports: ['polling', 'websocket'],
       autoConnect: false,
       timeout: 10000,
     });
-    socketRef.current = socket;
     const connectTimer = setTimeout(() => socket.connect(), 0);
     let connectionErrorShown = false;
-    socket.on('connect', () => { connectionErrorShown = false; });
+    socket.on('connect', () => {
+      connectionErrorShown = false;
+      queryClient.invalidateQueries({ queryKey: ['cameras'] });
+      if (activeCameraId) queryClient.invalidateQueries({ queryKey: ['camera', activeCameraId] });
+    });
     socket.on('connect_error', () => {
       if (connectionErrorShown) return;
       connectionErrorShown = true;
@@ -120,30 +126,9 @@ export function useCameraSocket(activeCameraId?: string) {
       }
     });
 
-    if (activeCameraId) {
-      socket.emit('subscribe:camera', { cameraId: activeCameraId });
-    }
-
     return () => {
       clearTimeout(connectTimer);
-      if (activeCameraId) {
-        socket.emit('unsubscribe:camera', { cameraId: activeCameraId });
-      }
       socket.disconnect();
     };
-  }, [activeCameraId, updateCache]);
-
-  const subscribeToCamera = useCallback((cameraId: string) => {
-    socketRef.current?.emit('subscribe:camera', { cameraId });
-  }, []);
-
-  const unsubscribeFromCamera = useCallback((cameraId: string) => {
-    socketRef.current?.emit('unsubscribe:camera', { cameraId });
-  }, []);
-
-  return {
-    socket: socketRef.current,
-    subscribeToCamera,
-    unsubscribeFromCamera,
-  };
+  }, [activeCameraId, updateCache, queryClient, token]);
 }

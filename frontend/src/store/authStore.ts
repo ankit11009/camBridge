@@ -21,7 +21,8 @@ const STORAGE_KEY = 'cambridge_auth';
 
 const loadSavedState = () => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+    const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -45,7 +46,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       isAuthenticated: true,
     };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newState));
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(newState));
     } catch {}
     set(newState);
   },
@@ -54,7 +55,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set((state) => {
       const updated = { ...state, accessToken };
       try {
-        localStorage.setItem(
+        sessionStorage.setItem(
           STORAGE_KEY,
           JSON.stringify({
             user: state.user,
@@ -69,7 +70,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: () => {
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(STORAGE_KEY);
     } catch {}
     set({
       user: null,

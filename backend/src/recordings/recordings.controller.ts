@@ -3,18 +3,17 @@ import {
   Get,
   Post,
   Param,
-  Req,
   Res,
   UseGuards,
   HttpCode,
   HttpStatus,
   NotFoundException,
 } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { RecordingsService } from './recordings.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import * as fs from 'fs';
+import { MediaGuard } from '../auth/guards/media.guard';
 
 @Controller()
 export class RecordingsController {
@@ -54,100 +53,30 @@ export class RecordingsController {
    * for responsive video scrubbing and streaming in web browsers
    */
   @Get('recordings/:cameraId/:file')
-  serveRecordingFile(
+  @UseGuards(MediaGuard)
+  async serveRecordingFile(
     @Param('cameraId') cameraId: string,
     @Param('file') file: string,
-    @Req() req: Request,
     @Res() res: Response,
   ) {
-    const filePath = this.recordingsService.getRecordingFilePath(
+    const filePath = await this.recordingsService.getRecordingFilePath(
       cameraId,
       file,
     );
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new NotFoundException(`Recording clip '${file}' not found.`);
-    }
-
-    const stat = fs.statSync(filePath);
-    const fileSize = stat.size;
-    const range = req.headers.range;
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Range, Accept, Origin, Content-Type',
-    );
-    res.setHeader(
-      'Access-Control-Expose-Headers',
-      'Content-Range, Content-Length, Accept-Ranges',
-    );
+    if (!filePath) throw new NotFoundException();
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Accept-Ranges', 'bytes');
-
-    if (range) {
-      // Parse Range header e.g. "bytes=0-1024" or "bytes=0-" or "bytes=-500"
-      const parts = range.replace(/bytes=/, '').split('-');
-      let start: number;
-      let end: number;
-
-      if (parts[0] === '' && parts[1] !== '') {
-        // Suffix range e.g. "bytes=-500" (last 500 bytes)
-        const suffixLength = parseInt(parts[1], 10);
-        start = Math.max(0, fileSize - suffixLength);
-        end = fileSize - 1;
-      } else {
-        start = parseInt(parts[0], 10);
-        end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-      }
-
-      if (
-        isNaN(start) ||
-        isNaN(end) ||
-        start < 0 ||
-        start >= fileSize ||
-        end >= fileSize ||
-        start > end
-      ) {
-        res.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
-        res.setHeader('Content-Range', `bytes */${fileSize}`);
-        res.send();
-        return;
-      }
-
-      const chunksize = end - start + 1;
-      const fileStream = fs.createReadStream(filePath, { start, end });
-
-      res.status(HttpStatus.PARTIAL_CONTENT);
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-      res.setHeader('Content-Length', chunksize);
-
-      fileStream.on('error', () => {
-        if (!res.headersSent) {
-          res.status(HttpStatus.INTERNAL_SERVER_ERROR).send();
-        }
-      });
-
-      req.on('close', () => {
-        fileStream.destroy();
-      });
-
-      fileStream.pipe(res);
-    } else {
-      res.status(HttpStatus.OK);
-      res.setHeader('Content-Length', fileSize);
-      const fileStream = fs.createReadStream(filePath);
-
-      fileStream.on('error', () => {
-        if (!res.headersSent) {
-          res.status(HttpStatus.INTERNAL_SERVER_ERROR).send();
-        }
-      });
-
-      req.on('close', () => {
-        fileStream.destroy();
-      });
-
-      fileStream.pipe(res);
-    }
+    res.sendFile(filePath, { acceptRanges: true }, (err) => {
+      if (!err || res.destroyed) return;
+      if (res.headersSent) return res.destroy();
+      const failure = err as Error & {
+        status?: number;
+        headers?: Record<string, string>;
+      };
+      if (failure.status === 416) {
+        res.set(failure.headers ?? {});
+        res.status(416).end();
+      } else res.status(404).end();
+    });
   }
 }

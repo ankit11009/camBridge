@@ -1,3 +1,4 @@
+import { cameraTarget } from '../camera-target';
 import { getOnvifStreamUri } from './onvif-client';
 import { Logger } from '@nestjs/common';
 import {
@@ -73,7 +74,7 @@ export class OnvifCameraPlugin implements CameraPlugin {
       return `rtsp://${host}:${rtspPort}/${path}`;
     } catch {
       throw new Error(
-        `Unable to parse ONVIF deviceUrl '${deviceUrl}' to extract RTSP stream endpoint`,
+        `Unable to parse ONVIF deviceUrl to extract RTSP stream endpoint`,
       );
     }
   }
@@ -100,21 +101,25 @@ export class OnvifCameraPlugin implements CameraPlugin {
     } finally {
       clearTimeout(deadline);
     }
-    if (controller.signal.aborted || this.connectionAbort !== controller) return;
+    if (controller.signal.aborted || this.connectionAbort !== controller)
+      return;
 
     try {
-      this.logger.log(
-        `Connecting ONVIF camera ${this.cameraId} with resolved stream: ${streamUrl.replace(/\/\/.*@/, '//***:***@')}`,
-      );
+      this.logger.log(`Connecting ONVIF camera ${this.cameraId}`);
 
-      this.streamingService.startStream(this.cameraId, streamUrl, (err) => {
-        if (err) {
-          this.logger.error(
-            `ONVIF stream error for camera ${this.cameraId}: ${err.message}`,
-          );
-        }
-        this.setStatus('ERROR');
-      });
+      cameraTarget(streamUrl, ['rtsp:', 'rtsps:']);
+      await this.streamingService.startStream(
+        this.cameraId,
+        streamUrl,
+        (err) => {
+          if (err) {
+            this.logger.error(
+              `ONVIF stream error for camera ${this.cameraId}: ${err.message}`,
+            );
+          }
+          this.setStatus('ERROR');
+        },
+      );
 
       this.setStatus('CONNECTED');
     } catch (err) {

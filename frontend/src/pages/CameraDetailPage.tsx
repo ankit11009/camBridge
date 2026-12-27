@@ -65,7 +65,20 @@ export function CameraDetailPage() {
       return data;
     },
     enabled: !!id,
+    refetchInterval: 5000,
   });
+
+  useEffect(() => {
+    if (!camera) return;
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    const started = camera.recordingStartedAt;
+    setIsRecording(!!started);
+    if (started) {
+      const tick = () => setRecordSeconds(Math.max(0, Math.floor((Date.now() - Date.parse(started)) / 1000)));
+      tick();
+      recordTimerRef.current = setInterval(tick, 1000);
+    }
+  }, [camera?.recordingStartedAt, camera?.id]);
 
   const { data: streamData } = useQuery({
     queryKey: ['camera-stream', id],
@@ -76,6 +89,7 @@ export function CameraDetailPage() {
 
   const startRecordingMutation = useMutation({
     mutationFn: () => camerasApi.startRecording(id!),
+    onSettled: () => queryClient.invalidateQueries({queryKey: ['camera', id]}),
     onSuccess: () => {
       setIsRecording(true);
       setRecordSeconds(0);
@@ -102,6 +116,7 @@ export function CameraDetailPage() {
 
   const stopRecordingMutation = useMutation({
     mutationFn: () => camerasApi.stopRecording(id!),
+    onSettled: () => queryClient.invalidateQueries({queryKey: ['camera', id]}),
     onSuccess: (rec) => {
       setIsRecording(false);
       if (recordTimerRef.current) {
@@ -255,8 +270,8 @@ export function CameraDetailPage() {
             <div className="video-card">
               <div className="section-heading"><div><span className="eyebrow">01 / LIVE VIEW</span><h2>Live camera</h2></div><span className="subtle-tag">{camera.pluginType}</span></div>
               <LiveVideoPlayer cameraId={camera.id} cameraStatus={isConnecting ? 'CONNECTING' : camera.status} streamSource={streamData?.streamSource} onRetry={connect} />
-              <div className="video-footer"><span>{isRecording ? `Recording · ${Math.floor(recordSeconds / 60)}:${String(recordSeconds % 60).padStart(2, '0')}` : 'Live view · Private connection'}</span>
-                <button className="secondary-button" disabled={!isConnected || startRecordingMutation.isPending || stopRecordingMutation.isPending} onClick={() => isRecording ? stopRecordingMutation.mutate() : startRecordingMutation.mutate()}>
+              <div className="video-footer"><span>{isRecording ? `Recording · ${Math.floor(recordSeconds / 60)}:${String(recordSeconds % 60).padStart(2, '0')}` : camera.pluginType === 'MOCK' ? 'Simulation · Sample footage' : isConnected ? 'Live view' : 'Waiting for video'}</span>
+                <button className="secondary-button" disabled={(!isConnected && !isRecording) || startRecordingMutation.isPending || stopRecordingMutation.isPending} onClick={() => isRecording ? stopRecordingMutation.mutate() : startRecordingMutation.mutate()}>
                   {isRecording ? <Square size={13} /> : <Circle size={13} />}{isRecording ? 'Stop recording' : 'Record clip'}
                 </button>
               </div>
@@ -281,7 +296,7 @@ export function CameraDetailPage() {
           <div className="section-heading"><h2 id="edit-camera-title">Camera settings</h2><button className="icon-button" aria-label="Close camera settings" onClick={() => setEditing(false)}><X size={18} /></button></div>
           <form onSubmit={handleSave}><label className="editor-label">Camera name<input autoFocus required value={name} onChange={e => setName(e.target.value)} /></label><button className="primary-button" disabled={updateMutation.isPending}><Save size={14} />{updateMutation.isPending ? 'Saving…' : 'Save changes'}</button></form>
           {camera.pluginType === 'ONVIF' && <OnvifCredentialsForm key={`credentials-${camera.id}`} camera={camera} />}
-          <div className="editor-danger"><p>Remove this camera and its history.</p><button className="secondary-button" disabled={deleteMutation.isPending} onClick={() => { if (confirm('Delete this camera and its history?')) deleteMutation.mutate(); }}><Trash2 size={14} />Delete camera</button></div>
+          <div className="editor-danger"><p>Remove this camera, its history and all saved clips.</p><button className="secondary-button" disabled={deleteMutation.isPending} onClick={() => { if (confirm('Delete this camera, its history and all saved clips?')) deleteMutation.mutate(); }}><Trash2 size={14} />Delete camera</button></div>
         </section>
       </div>}
     </div>

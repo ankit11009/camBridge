@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -9,7 +14,6 @@ export interface StreamProcessInfo {
   outputDir: string;
   playlistPath: string;
   startedAt: Date;
-  rtspUrl: string;
   startupTimer?: NodeJS.Timeout;
 }
 
@@ -30,7 +34,7 @@ export class FfmpegService implements OnModuleDestroy {
    */
   startStream(
     cameraId: string,
-    rtspUrl: string,
+    rtspUrl: string | null,
     outputDir: string,
     onError?: (error: Error) => void,
   ): StreamProcessInfo {
@@ -42,6 +46,8 @@ export class FfmpegService implements OnModuleDestroy {
       this.stopStream(cameraId);
     }
 
+    if (this.activeStreams.size >= Number(process.env.MAX_STREAMS || 8))
+      throw new ServiceUnavailableException('Live stream limit reached');
     // Ensure output directory exists
     fs.mkdirSync(outputDir, { recursive: true });
     const playlistPath = path.join(outputDir, 'stream.m3u8');
@@ -55,8 +61,11 @@ export class FfmpegService implements OnModuleDestroy {
 
     // When running inside Docker, resolve localhost / 127.0.0.1 to host.docker.internal
     // so FFmpeg inside the container can reach RTSP services (like MediaMTX) on the host.
-    let resolvedRtspUrl = rtspUrl;
-    if (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true') {
+    let resolvedRtspUrl = rtspUrl || '';
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true')
+    ) {
       resolvedRtspUrl = resolvedRtspUrl.replace(
         /:\/\/(localhost|127\.0\.0\.1)(:|\/)/,
         '://host.docker.internal$2',
@@ -64,18 +73,33 @@ export class FfmpegService implements OnModuleDestroy {
     }
 
     const args = [
-      '-analyzeduration',
-      '500000',
-      '-probesize',
-      '262144',
-      '-rtsp_transport',
-      'tcp',
-      '-timeout',
-      '10000000', // Stop when the RTSP source stops responding for 10 seconds
-      '-i',
-      resolvedRtspUrl,
+      '-nostdin',
+      '-loglevel',
+      'error',
+      ...(rtspUrl === null
+        ? [
+            '-stream_loop',
+            '-1',
+            '-re',
+            '-i',
+            path.join(process.cwd(), 'assets', 'sample-recording.mp4'),
+          ]
+        : [
+            '-analyzeduration',
+            '500000',
+            '-probesize',
+            '262144',
+            '-rtsp_transport',
+            'tcp',
+            '-timeout',
+            '10000000', // Stop when the RTSP source stops responding for 10 seconds
+            '-i',
+            resolvedRtspUrl,
+          ]),
       '-c:v',
       'libx264',
+      '-threads',
+      '2',
       '-preset',
       'veryfast',
       '-tune',
@@ -103,7 +127,7 @@ export class FfmpegService implements OnModuleDestroy {
     ];
 
     this.logger.log(
-      `Spawning FFmpeg for camera ${cameraId} (output: ${playlistPath}): ffmpeg ${args.join(' ')}`,
+      `Spawning FFmpeg for camera ${cameraId} (output: ${playlistPath})`,
     );
 
     let ffmpegProcess: ChildProcess;
@@ -126,32 +150,30 @@ export class FfmpegService implements OnModuleDestroy {
       outputDir,
       playlistPath,
       startedAt: new Date(),
-      rtspUrl,
     };
 
     this.activeStreams.set(cameraId, processInfo);
 
     processInfo.startupTimer = setInterval(() => {
-      if (this.activeStreams.get(cameraId) !== processInfo || fs.existsSync(playlistPath)) {
+      if (
+        this.activeStreams.get(cameraId) !== processInfo ||
+        fs.existsSync(playlistPath)
+      ) {
         clearInterval(processInfo.startupTimer);
         return;
       }
       if (Date.now() - processInfo.startedAt.getTime() >= 15000) {
         this.stopStream(cameraId);
-        onError?.(new Error('Camera connection timed out: no video received within 15 seconds.'));
+        onError?.(
+          new Error(
+            'Camera connection timed out: no video received within 15 seconds.',
+          ),
+        );
       }
     }, 250);
     processInfo.startupTimer.unref();
 
-    let errorBuffer = '';
-    ffmpegProcess.stderr?.on('data', (data) => {
-      const chunk = data.toString();
-      errorBuffer += chunk;
-      // Keep only recent log buffer to avoid unbounded memory
-      if (errorBuffer.length > 2000) {
-        errorBuffer = errorBuffer.slice(-2000);
-      }
-    });
+    ffmpegProcess.stderr?.resume?.();
 
     // Ignore callbacks from a stopped or replaced process, and report failure once.
     const reportFailure = (error: Error) => {
@@ -172,9 +194,9 @@ export class FfmpegService implements OnModuleDestroy {
         `FFmpeg process for camera ${cameraId} (PID: ${pid}) exited with code ${code}, signal ${signal}`,
       );
       // Even a clean EOF means the live source has stopped.
-      reportFailure(new Error(
-        `FFmpeg stream ended (code ${code}, signal ${signal}): ${errorBuffer.slice(-300).trim()}`,
-      ));
+      reportFailure(
+        new Error(`FFmpeg stream ended (code ${code}, signal ${signal})`),
+      );
     });
 
     return processInfo;
@@ -202,7 +224,10 @@ export class FfmpegService implements OnModuleDestroy {
         // Force kill after 1 second if still alive
         const forceTimer = setTimeout(() => {
           try {
-            if (processInfo.process.exitCode === null && processInfo.process.signalCode === null) {
+            if (
+              processInfo.process.exitCode === null &&
+              processInfo.process.signalCode === null
+            ) {
               processInfo.process.kill('SIGKILL');
             }
           } catch {}

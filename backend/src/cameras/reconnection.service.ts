@@ -102,6 +102,7 @@ export class ReconnectionService implements OnModuleDestroy {
 
       try {
         await connectFn();
+        if (this.states.get(cameraId) !== state) return;
         this.logger.log(
           `Camera ${cameraId} successfully reconnected on attempt #${currentAttempt}`,
         );
@@ -110,6 +111,7 @@ export class ReconnectionService implements OnModuleDestroy {
         this.logger.warn(
           `Reconnection attempt #${currentAttempt} for camera ${cameraId} failed: ${(err as Error).message}`,
         );
+        if (this.states.get(cameraId) !== state) return;
         // Recursively schedule next attempt
         this.scheduleReconnection(userId, cameraId, connectFn);
       }

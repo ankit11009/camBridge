@@ -44,6 +44,8 @@ model Camera {
   recordings       Recording[]
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
+
+  @@index([ownerId, createdAt])
 }
 
 enum EventType {
@@ -74,7 +76,10 @@ model Recording {
   cameraId    String
   startedAt   DateTime
   endedAt     DateTime?
+  failed      Boolean @default(false)
   filePath    String
   triggeredBy RecordingTrigger
   createdAt   DateTime         @default(now())
+
+  @@index([cameraId, startedAt])
 }

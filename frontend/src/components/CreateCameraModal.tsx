@@ -15,7 +15,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
   const [onvifPassword, setOnvifPassword] = useState('');
   const [name, setName] = useState('');
   const [pluginType, setPluginType] = useState<PluginType>('MOCK');
-  const [rtspUrl, setRtspUrl] = useState('rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4');
+  const [rtspUrl, setRtspUrl] = useState('');
   const [simulateIntervalMs, setSimulateIntervalMs] = useState('5000');
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -54,7 +54,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
   });
 
   const resetAndClose = () => {
-    setDeviceUrl(''); setOnvifUsername(''); setOnvifPassword('');
+    setRtspUrl(''); setDeviceUrl(''); setOnvifUsername(''); setOnvifPassword('');
     setName('');
     setPluginType('MOCK');
     setErrorMessage('');
@@ -120,7 +120,7 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
               onChange={(e) => setPluginType(e.target.value as PluginType)}
               className="w-full px-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-lg text-sm text-[#253D2C] focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
-              <option value="MOCK">MOCK — Simulated camera (Phase 1–3 tests)</option>
+              <option value="MOCK">MOCK — Simulated camera with sample video</option>
               <option value="RTSP">RTSP — Real-Time Streaming Protocol</option>
               <option value="ONVIF">ONVIF — IP Device Discovery & Profile S</option>
             </select>
@@ -152,40 +152,13 @@ export function CreateCameraModal({ isOpen, onClose }: Props) {
                 <span className="text-[10px] text-[#617166]">MediaMTX / IP Camera</span>
               </div>
               <input
-                type="text"
+                type="password" autoComplete="off" required
                 value={rtspUrl}
                 onChange={(e) => setRtspUrl(e.target.value)}
                 placeholder="rtsp://localhost:8554/webcam"
                 className="w-full px-3 py-1.5 bg-[#FFFFFF] border border-[#DCE3D9] rounded text-xs text-[#253D2C] font-sans focus:outline-none focus:border-cyan-500"
               />
-              <div className="space-y-1 pt-1">
-                <div className="text-[11px] text-[#617166]">Quick Presets:</div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setRtspUrl('rtsp://localhost:8554/webcam')}
-                    className="px-2 py-0.5 rounded text-[10px] bg-cyan-950/80 border border-cyan-800/60 text-[#38646A] hover:bg-cyan-900/90 transition-colors"
-                  >
-                    📹 MediaMTX Webcam
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRtspUrl('rtsp://localhost:8554/sample')}
-                    className="px-2 py-0.5 rounded text-[10px] bg-[#EDF1EA] border border-[#DCE3D9] text-[#253D2C] hover:bg-[#EDF1EA] transition-colors"
-                  >
-                    🎬 MediaMTX Sample
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRtspUrl('rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4')
-                    }
-                    className="px-2 py-0.5 rounded text-[10px] bg-[#EDF1EA] border border-[#DCE3D9] text-[#253D2C] hover:bg-[#EDF1EA] transition-colors"
-                  >
-                    🐰 BigBuckBunny
-                  </button>
-                </div>
-              </div>
+              <p className="text-xs text-[#617166]">Use the address reachable from the server, for example rtsp://192.168.1.35:554/live.</p>
             </div>
           )}
 

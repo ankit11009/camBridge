@@ -1,5 +1,5 @@
-import { Logger } from '@nestjs/common';
-import * as fs from 'fs';
+import { cameraTarget } from '../camera-target';
+import { Logger, BadRequestException } from '@nestjs/common';
 import {
   CameraPlugin,
   CameraStatusValue,
@@ -32,44 +32,37 @@ export class RtspCameraPlugin implements CameraPlugin {
     if (
       !rawUrl ||
       typeof rawUrl !== 'string' ||
-      !rawUrl.startsWith('rtsp://')
+      !/^rtsps?:\/\//i.test(rawUrl)
     ) {
       this.setStatus('ERROR');
-      throw new Error(
+      throw new BadRequestException(
         'Invalid or missing rtspUrl in connectionConfig (must begin with rtsp://)',
       );
     }
 
     this.setStatus('CONNECTING');
 
-    // Build URL with credentials if username and password are provided separately
-    let targetUrl = rawUrl;
-    if (config.username && config.password && !rawUrl.includes('@')) {
-      const urlWithoutScheme = rawUrl.substring('rtsp://'.length);
-      const encodedUser = encodeURIComponent(String(config.username));
-      const encodedPass = encodeURIComponent(String(config.password));
-      targetUrl = `rtsp://${encodedUser}:${encodedPass}@${urlWithoutScheme}`;
-    }
-
-    // When running inside Docker, resolve localhost / 127.0.0.1 to host.docker.internal
-    // so FFmpeg inside the container can reach RTSP services (like MediaMTX) on the host.
-    if (fs.existsSync('/.dockerenv') || process.env.IS_DOCKER === 'true') {
-      targetUrl = targetUrl.replace(
-        /:\/\/(localhost|127\.0\.0\.1)(:|\/)/,
-        '://host.docker.internal$2',
-      );
-    }
-
     try {
-      this.streamingService.startStream(this.cameraId, targetUrl, (err) => {
-        // Callback invoked on process error or unexpected exit
-        if (err) {
-          this.logger.error(
-            `Stream error for camera ${this.cameraId}: ${err.message}`,
-          );
-        }
-        this.setStatus('ERROR');
-      });
+      const url = cameraTarget(rawUrl, ['rtsp:', 'rtsps:']);
+      if (config.username && !url.username) {
+        url.username = String(config.username);
+        url.password = String(config.password || '');
+      }
+      const targetUrl = url.toString();
+
+      await this.streamingService.startStream(
+        this.cameraId,
+        targetUrl,
+        (err) => {
+          // Callback invoked on process error or unexpected exit
+          if (err) {
+            this.logger.error(
+              `Stream error for camera ${this.cameraId}: ${err.message}`,
+            );
+          }
+          this.setStatus('ERROR');
+        },
+      );
 
       this.setStatus('CONNECTED');
     } catch (err) {

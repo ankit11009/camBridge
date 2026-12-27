@@ -52,3 +52,12 @@ cambridge-antigravity-package.zip
 __pycache__/
 
 backend/models/*.pt
+
+# Local deployments and generated certificates
+.env.production
+.env.deploy
+certs/
+auto.crt
+auto.key
+*.key
+*.pem

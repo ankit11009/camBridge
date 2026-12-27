@@ -1,3 +1,4 @@
+import { StreamingService } from '../../streaming/streaming.service';
 import {
   CameraPlugin,
   CameraStatusValue,
@@ -11,7 +12,13 @@ export class MockCameraPlugin implements CameraPlugin {
   private connectionTimer: NodeJS.Timeout | null = null;
   private onStatusChangeCallback?: (status: CameraStatusValue) => void;
 
-  constructor(onStatusChange?: (status: CameraStatusValue) => void) {
+  private cancelDelay?: () => void;
+
+  constructor(
+    onStatusChange?: (status: CameraStatusValue) => void,
+    private readonly id = 'mock',
+    private readonly streaming?: StreamingService,
+  ) {
     this.onStatusChangeCallback = onStatusChange;
   }
 
@@ -34,20 +41,30 @@ export class MockCameraPlugin implements CameraPlugin {
 
     const shouldFail = config.simulateError === true;
 
-    return new Promise<void>((resolve) => {
-      this.connectionTimer = setTimeout(() => {
-        if (shouldFail) {
-          this.setStatus('ERROR');
-        } else {
-          this.setStatus('CONNECTED');
-        }
-        resolve();
-      }, delayMs);
+    const ready = await new Promise<boolean>((resolve) => {
+      this.cancelDelay = () => resolve(false);
+      this.connectionTimer = setTimeout(
+        () => resolve(true),
+        Math.min(5000, Math.max(0, delayMs)),
+      );
     });
+    if (!ready) return;
+    this.clearTimer();
+    if (shouldFail) return this.setStatus('ERROR');
+    try {
+      await this.streaming?.startStream(this.id, null, () =>
+        this.setStatus('ERROR'),
+      );
+      this.setStatus('CONNECTED');
+    } catch (err) {
+      this.setStatus('ERROR');
+      throw err;
+    }
   }
 
   async disconnect(): Promise<void> {
     this.clearTimer();
+    this.streaming?.stopStream(this.id);
     this.setStatus('DISCONNECTED');
   }
 
@@ -57,7 +74,7 @@ export class MockCameraPlugin implements CameraPlugin {
 
   async getStreamSource(): Promise<StreamSource> {
     return {
-      url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+      url: '/streams/' + this.id + '/stream.m3u8',
       protocol: 'hls',
     };
   }
@@ -70,6 +87,8 @@ export class MockCameraPlugin implements CameraPlugin {
   }
 
   private clearTimer() {
+    this.cancelDelay?.();
+    this.cancelDelay = undefined;
     if (this.connectionTimer) {
       clearTimeout(this.connectionTimer);
       this.connectionTimer = null;

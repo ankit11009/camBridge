@@ -1,10 +1,5 @@
 export type DetectedObjectLabel =
-  | 'person'
-  | 'vehicle'
-  | 'animal'
-  | 'package'
-  | 'object'
-  | 'motion';
+  'person' | 'vehicle' | 'animal' | 'package' | 'object' | 'motion';
 
 export interface BoundingBox {
   x: number;

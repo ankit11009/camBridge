@@ -1,3 +1,4 @@
+import { CamerasService } from './cameras/cameras.service';
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -10,6 +11,8 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule);
   app.enableShutdownHooks();
+  if (process.env.TRUST_PROXY === '1')
+    app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
   // Security: HTTP headers protection via Helmet
   app.use(
@@ -34,6 +37,8 @@ async function bootstrap() {
   // Security: Redact sensitive credentials in request logs
   app.useGlobalInterceptors(new RedactionLoggingInterceptor());
 
+  await app.init();
+  await app.get(CamerasService).restoreConnections();
   await app.listen(port);
   logger.log(`CamBridge Backend is running on: http://localhost:${port}`);
   logger.log(`Health endpoint: http://localhost:${port}/health`);

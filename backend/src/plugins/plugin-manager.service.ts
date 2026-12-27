@@ -117,7 +117,11 @@ export class PluginManagerService {
   ): CameraPlugin {
     switch (pluginType) {
       case 'MOCK':
-        return new MockCameraPlugin(onStatusChange);
+        return new MockCameraPlugin(
+          onStatusChange,
+          cameraId,
+          this.streamingService,
+        );
       case 'RTSP':
         return new RtspCameraPlugin(
           cameraId,

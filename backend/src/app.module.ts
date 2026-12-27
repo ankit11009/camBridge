@@ -1,3 +1,4 @@
+import { validateConfig } from './common/production.config';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module';
@@ -17,6 +18,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: validateConfig,
       envFilePath: ['.env', '../.env'],
     }),
     ThrottlerModule.forRootAsync({

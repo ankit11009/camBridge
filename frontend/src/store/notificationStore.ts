@@ -23,17 +23,7 @@ interface NotificationState {
 }
 
 export const useNotificationStore = create<NotificationState>((set) => ({
-  notifications: [
-    {
-      id: 'welcome-notif',
-      type: 'info',
-      title: 'CamBridge Initialized',
-      message: 'Monitoring platform active. All camera plugins operational.',
-      timestamp: new Date().toISOString(),
-      read: true,
-    },
-  ],
-
+  notifications: [],
   addNotification: ({ type, title, message }) => {
     const id = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const newNotification: InAppNotification = {

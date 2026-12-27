@@ -1,5 +1,6 @@
 import {
   Controller,
+  Res,
   Post,
   Get,
   Body,
@@ -7,6 +8,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -23,21 +25,53 @@ import {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  private session<T extends { accessToken: string }>(res: Response, tokens: T) {
+    res.setHeader('Cache-Control', 'no-store');
+    for (const path of ['/streams', '/recordings']) {
+      res.cookie('cb_media', tokens.accessToken, {
+        path,
+        httpOnly: true,
+        sameSite: 'strict',
+        secure: process.env.NODE_ENV === 'production',
+      });
+    }
+    return tokens;
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  logout(@Res({ passthrough: true }) res: Response) {
+    for (const path of ['/streams', '/recordings'])
+      res.clearCookie('cb_media', { path });
+  }
+
   @Post('register')
-  async register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  async register(
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: RegisterDto,
+  ) {
+    return this.session(res, await this.authService.register(dto));
   }
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
+  async login(
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: LoginDto,
+  ) {
+    return this.session(res, await this.authService.login(dto));
   }
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Body() dto: RefreshTokenDto) {
-    return this.authService.refreshToken(dto.refreshToken);
+  async refresh(
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: RefreshTokenDto,
+  ) {
+    return this.session(
+      res,
+      await this.authService.refreshToken(dto.refreshToken),
+    );
   }
 
   @Get('me')

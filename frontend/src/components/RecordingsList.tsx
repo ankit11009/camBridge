@@ -206,10 +206,10 @@ export function RecordingsList({ cameraId, inlinePlayback = false }: RecordingsL
                     setVideoError(false);
                     setSelectedRecording(recording);
                   }}
-                  disabled={!recording.finishedAt}
+                  disabled={!recording.finishedAt || recording.failed}
                   className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-[#253D2C] border border-indigo-500/30 text-xs font-semibold transition-all group-hover:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {recording.finishedAt ? (
+                  {recording.failed ? 'Capture failed' : recording.finishedAt ? (
                     <>
                       <Play className="w-3.5 h-3.5 fill-current" />
                       Play Clip
@@ -227,7 +227,7 @@ export function RecordingsList({ cameraId, inlinePlayback = false }: RecordingsL
                     setAnalyzingId(recording.id);
                     detectRecordingMutation.mutate(recording.id);
                   }}
-                  disabled={analyzingId === recording.id}
+                  disabled={!recording.finishedAt || recording.failed || analyzingId === recording.id}
                   className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 border border-indigo-500/20 text-xs font-semibold transition-all disabled:opacity-50"
                   title="Detect people in a sampled frame from this clip"
                 >
@@ -288,7 +288,7 @@ export function RecordingsList({ cameraId, inlinePlayback = false }: RecordingsL
                   </a>
                 </div>
               ) : (
-                <video
+                <video crossOrigin="use-credentials"
                   key={selectedRecording.id}
                   controls
                   autoPlay

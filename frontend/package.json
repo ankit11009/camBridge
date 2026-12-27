@@ -12,14 +12,14 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.28.4",
-    "axios": "^1.6.8",
+    "axios": "^1.23.0",
     "clsx": "^2.1.0",
     "hls.js": "^1.5.8",
     "lucide-react": "^0.358.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.22.3",
-    "socket.io-client": "^4.8.1",
+    "react-router-dom": "^7.18.8",
+    "socket.io-client": "^4.8.4",
     "tailwind-merge": "^2.2.2",
     "zustand": "^4.5.2"
   },

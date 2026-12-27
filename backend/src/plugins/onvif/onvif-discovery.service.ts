@@ -1,4 +1,8 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { networkInterfaces } from 'os';
 import * as dgram from 'dgram';
 import { randomUUID } from 'crypto';
@@ -39,7 +43,10 @@ export class OnvifDiscoveryService {
   ): DiscoveredDevice | null {
     try {
       if (!/<(?:[\w.-]+:)?ProbeMatch\b/.test(xml)) return null;
-      xml = xml.match(/<(?:[\w.-]+:)?ProbeMatch\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?ProbeMatch>/)?.[0] || xml;
+      xml =
+        xml.match(
+          /<(?:[\w.-]+:)?ProbeMatch\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?ProbeMatch>/,
+        )?.[0] || xml;
       // Extract XAddrs (service URL)
       const xaddrsMatch = xml.match(
         /<(?:[\w.-]+:)?XAddrs[^>]*>([^<]+)<\/(?:[\w.-]+:)?XAddrs>/i,
@@ -72,8 +79,11 @@ export class OnvifDiscoveryService {
       // First URL in XAddrs (space-separated if multiple)
       const primaryUrl =
         xaddrs.split(/\s+/).find((value) => {
-          try { return ['http:', 'https:'].includes(new URL(value).protocol); }
-          catch { return false; }
+          try {
+            return ['http:', 'https:'].includes(new URL(value).protocol);
+          } catch {
+            return false;
+          }
         }) ||
         (senderAddress ? `http://${senderAddress}/onvif/device_service` : '');
 
@@ -82,7 +92,9 @@ export class OnvifDiscoveryService {
       let hardware = '';
       for (const scope of scopes) {
         let decoded = scope;
-        try { decoded = decodeURIComponent(scope); } catch {}
+        try {
+          decoded = decodeURIComponent(scope);
+        } catch {}
         if (decoded.includes('/name/')) {
           name = decoded.split('/name/').pop() || '';
         } else if (decoded.includes('/hardware/')) {
@@ -101,9 +113,7 @@ export class OnvifDiscoveryService {
         }
       }
 
-      const deviceId =
-        epRef ||
-        `onvif-${primaryUrl}`;
+      const deviceId = epRef || `onvif-${primaryUrl}`;
 
       return {
         id: deviceId,
@@ -128,12 +138,27 @@ export class OnvifDiscoveryService {
   /**
    * Broadcasts WS-Discovery Probe to 239.255.255.250:3702 and gathers responses
    */
-  async discover(timeoutMs = 5000, transport?: { address: string; target: string; port: number }): Promise<DiscoveredDevice[]> {
+  async discover(
+    timeoutMs = 5000,
+    transport?: { address: string; target: string; port: number },
+  ): Promise<DiscoveredDevice[]> {
     const devices = new Map<string, DiscoveredDevice>();
-    const addresses = transport ? [transport.address] : [...new Set(Object.values(networkInterfaces()).flat()
-      .filter((entry) => entry && entry.family === 'IPv4' && !entry.internal)
-      .map((entry) => entry!.address))];
-    if (!addresses.length) throw new ServiceUnavailableException('No active IPv4 network interface. Connect the backend computer to the camera network.');
+    const addresses = transport
+      ? [transport.address]
+      : [
+          ...new Set(
+            Object.values(networkInterfaces())
+              .flat()
+              .filter(
+                (entry) => entry && entry.family === 'IPv4' && !entry.internal,
+              )
+              .map((entry) => entry!.address),
+          ),
+        ];
+    if (!addresses.length)
+      throw new ServiceUnavailableException(
+        'No active IPv4 network interface. Connect the backend computer to the camera network.',
+      );
 
     return new Promise((resolve, reject) => {
       const sockets: dgram.Socket[] = [];
@@ -144,18 +169,34 @@ export class OnvifDiscoveryService {
       setTimeout(() => {
         finished = true;
         retries.forEach(clearTimeout);
-        for (const socket of sockets) { try { socket.close(); } catch {} }
-        if (!sent) reject(new ServiceUnavailableException(`ONVIF multicast discovery is unavailable${networkError ? ` (${networkError})` : ''}. Check local network permissions and multicast routing, or add the camera by its ONVIF address.`));
+        for (const socket of sockets) {
+          try {
+            socket.close();
+          } catch {}
+        }
+        if (!sent)
+          reject(
+            new ServiceUnavailableException(
+              `ONVIF multicast discovery is unavailable${networkError ? ` (${networkError})` : ''}. Check local network permissions and multicast routing, or add the camera by its ONVIF address.`,
+            ),
+          );
         else resolve([...devices.values()]);
       }, timeoutMs);
       for (const address of addresses) {
         try {
           const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
           sockets.push(socket);
-          socket.on('error', (err) => this.logger.warn(`ONVIF discovery on ${address}: ${err.message}`));
+          socket.on('error', (err) =>
+            this.logger.warn(`ONVIF discovery on ${address}: ${err.message}`),
+          );
           socket.on('message', (message, remote) => {
             if (finished) return;
-            const matches = message.toString('utf8').match(/<(?:[\w.-]+:)?ProbeMatch\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?ProbeMatch>/g) || [];
+            const matches =
+              message
+                .toString('utf8')
+                .match(
+                  /<(?:[\w.-]+:)?ProbeMatch\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?ProbeMatch>/g,
+                ) || [];
             for (const xml of matches) {
               const device = this.parseProbeMatch(xml, remote.address);
               if (device) devices.set(device.id, device);
@@ -170,22 +211,34 @@ export class OnvifDiscoveryService {
               const probe = Buffer.from(this.createProbeMessage());
               const send = () => {
                 if (finished) return;
-                socket.send(probe, transport?.port || 3702, transport?.target || '239.255.255.250', (err) => {
-                  if (!err) sent = true;
-                  else {
-                    networkError = (err as NodeJS.ErrnoException).code || 'network error';
-                    this.logger.warn(`ONVIF probe send failed on ${address}: ${err.message}`);
-                  }
-                });
+                socket.send(
+                  probe,
+                  transport?.port || 3702,
+                  transport?.target || '239.255.255.250',
+                  (err) => {
+                    if (!err) sent = true;
+                    else {
+                      networkError =
+                        (err as NodeJS.ErrnoException).code || 'network error';
+                      this.logger.warn(
+                        `ONVIF probe send failed on ${address}: ${err.message}`,
+                      );
+                    }
+                  },
+                );
               };
               send();
               retries.push(setTimeout(send, Math.min(1000, timeoutMs / 2)));
             } catch (err) {
-              this.logger.warn(`ONVIF multicast unavailable on ${address}: ${(err as Error).message}`);
+              this.logger.warn(
+                `ONVIF multicast unavailable on ${address}: ${(err as Error).message}`,
+              );
             }
           });
         } catch (err) {
-          this.logger.warn(`ONVIF discovery unavailable on ${address}: ${(err as Error).message}`);
+          this.logger.warn(
+            `ONVIF discovery unavailable on ${address}: ${(err as Error).message}`,
+          );
         }
       }
     });
