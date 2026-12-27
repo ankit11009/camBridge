@@ -3,13 +3,15 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { RecordingTrigger } from '@prisma/client';
-import { spawn, ChildProcess } from 'child_process';
+import { promisify } from 'util';
+import { spawn, ChildProcess, execFile } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -17,6 +19,7 @@ export interface FormattedRecording {
   id: string;
   cameraId: string;
   filePath: string;
+  failed: boolean;
   videoUrl: string;
   duration: number | null;
   sizeBytes: number | null;
@@ -30,6 +33,8 @@ export interface ActiveRecordingSession {
   cameraId: string;
   filePath: string;
   process?: ChildProcess;
+  closed?: Promise<void>;
+  stopping?: Promise<FormattedRecording>;
   trigger: RecordingTrigger;
   startedAt: Date;
   autoStopTimer?: NodeJS.Timeout;
@@ -40,6 +45,7 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RecordingsService.name);
   private readonly baseRecordingsPath: string;
   private readonly activeRecordings = new Map<string, ActiveRecordingSession>();
+  private readonly starting = new Set<string>();
   private cleanupInterval?: NodeJS.Timeout;
 
   constructor(
@@ -47,24 +53,12 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     private readonly configService: ConfigService,
   ) {
     const envPath = this.configService.get<string>('RECORDINGS_PATH');
-    let target = envPath || path.join(process.cwd(), 'recordings');
-    try {
-      if (!fs.existsSync(target)) {
-        fs.mkdirSync(target, { recursive: true });
-      }
-    } catch {
-      target = path.join(process.cwd(), 'recordings');
-      if (!fs.existsSync(target)) {
-        fs.mkdirSync(target, { recursive: true });
-      }
-    }
-    this.baseRecordingsPath = target;
+    this.baseRecordingsPath = path.resolve(envPath || 'recordings');
+    fs.mkdirSync(this.baseRecordingsPath, { recursive: true });
+    fs.accessSync(this.baseRecordingsPath, fs.constants.W_OK);
   }
 
   async onModuleInit() {
-    // Repair any legacy corrupt zero-byte recordings
-    this.upgradeExistingCorruptRecordings();
-
     // Run initial cleanup of expired recordings and schedule daily cleanup
     await this.cleanUpOldRecordings().catch((err) => {
       this.logger.warn(
@@ -84,24 +78,13 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     this.cleanupInterval.unref();
   }
 
-  onModuleDestroy() {
-    if (this.cleanupInterval) {
-      clearInterval(this.cleanupInterval);
-    }
-    this.logger.log('Cleaning up active recording sessions on shutdown...');
-    for (const [cameraId, session] of this.activeRecordings.entries()) {
-      if (session.autoStopTimer) {
-        clearTimeout(session.autoStopTimer);
-      }
-      if (session.process && !session.process.killed) {
-        try {
-          session.process.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
-      }
-      this.activeRecordings.delete(cameraId);
-    }
+  async onModuleDestroy() {
+    clearInterval(this.cleanupInterval);
+    await Promise.allSettled(
+      Array.from(this.activeRecordings.keys(), (id) =>
+        this.stopRecordingInternal(id),
+      ),
+    );
   }
 
   getRecordingDirectory(cameraId: string): string {
@@ -110,6 +93,15 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
       fs.mkdirSync(dir, { recursive: true });
     }
     return dir;
+  }
+
+  async removeCameraFiles(cameraId: string) {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(cameraId))
+      throw new BadRequestException();
+    await fs.promises.rm(path.join(this.baseRecordingsPath, cameraId), {
+      recursive: true,
+      force: true,
+    });
   }
 
   isRecording(cameraId: string): boolean {
@@ -137,96 +129,127 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException(`Camera not found: ${cameraId}`);
     }
 
-    if (this.activeRecordings.has(cameraId)) {
+    if (this.starting.has(cameraId) || this.activeRecordings.has(cameraId)) {
       throw new BadRequestException(
         `Camera ${cameraId} is already actively recording.`,
       );
     }
 
-    const outputDir = this.getRecordingDirectory(cameraId);
-    const timestamp = Date.now();
-    const filename = `rec_${timestamp}.mp4`;
-    const outputPath = path.join(outputDir, filename);
-    const startedAt = new Date();
-
-    const createdRecord = await this.prisma.recording.create({
-      data: {
-        cameraId,
-        filePath: outputPath,
-        triggeredBy: trigger,
-        startedAt,
-      },
-    });
-
-    const session: ActiveRecordingSession = {
-      recordingId: createdRecord.id,
-      cameraId,
-      filePath: outputPath,
-      trigger,
-      startedAt,
-    };
-
-    // Determine stream source for recording
-    const streamHlsPath = path.join(
-      process.cwd(),
-      'streams',
+    const playlist = path.join(
+      this.configService.get<string>('STREAMS_PATH') || 'streams',
       cameraId,
       'stream.m3u8',
     );
-    const hasLiveStream = fs.existsSync(streamHlsPath);
+    const live = camera.status === 'CONNECTED' && fs.existsSync(playlist);
+    if (!live && camera.pluginType !== 'MOCK') {
+      throw new BadRequestException(
+        'Connect the camera and wait for video before recording.',
+      );
+    }
+    this.starting.add(cameraId);
+    try {
+      const outputDir = this.getRecordingDirectory(cameraId);
+      const timestamp = Date.now();
+      const filename = `rec_${timestamp}.mp4`;
+      const outputPath = path.join(outputDir, filename);
+      const startedAt = new Date();
 
-    if (hasLiveStream) {
-      // Spawn FFmpeg to capture HLS segments into single mp4 file
-      const ffmpegArgs = [
-        '-y',
-        '-i',
-        streamHlsPath,
-        '-c:v',
-        'copy',
-        '-an',
-        '-movflags',
-        '+faststart',
-        outputPath,
-      ];
+      const createdRecord = await this.prisma.recording.create({
+        data: {
+          cameraId,
+          filePath: outputPath,
+          triggeredBy: trigger,
+          startedAt,
+        },
+      });
 
-      try {
-        const proc = spawn('ffmpeg', ffmpegArgs, { stdio: 'ignore' });
-        session.process = proc;
+      const session: ActiveRecordingSession = {
+        recordingId: createdRecord.id,
+        cameraId,
+        filePath: outputPath,
+        trigger,
+        startedAt,
+      };
 
-        proc.on('error', (err) => {
-          this.logger.warn(
-            `FFmpeg recording process error for camera ${cameraId}: ${err.message}`,
-          );
-        });
-      } catch (err) {
-        this.logger.warn(
-          `Could not spawn FFmpeg recording process: ${(err as Error).message}`,
+      if (live) {
+        const proc = spawn(
+          'ffmpeg',
+          [
+            '-nostdin',
+            '-loglevel',
+            'error',
+            '-live_start_index',
+            '-1',
+            '-i',
+            playlist,
+            '-c:v',
+            'copy',
+            '-an',
+            '-movflags',
+            '+faststart',
+            outputPath,
+          ],
+          { stdio: 'ignore' },
         );
-      }
-    } else {
-      // In simulation mode (e.g. MOCK camera or test without active FFmpeg stream),
-      // copy a valid, playable sample MP4 video so the clip plays seamlessly in browser
-      this.writeSampleRecordingFile(outputPath);
-    }
-
-    // Auto-stop timer if durationSec is specified (e.g. event-triggered recording)
-    if (durationSec && durationSec > 0) {
-      session.autoStopTimer = setTimeout(() => {
-        this.stopRecordingInternal(cameraId).catch((err) => {
-          this.logger.warn(
-            `Auto-stop recording failed for ${cameraId}: ${(err as Error).message}`,
+        session.process = proc;
+        session.closed = new Promise<void>((resolve) => {
+          proc.once('error', () =>
+            this.logger.warn('Recorder failed to start for camera ' + cameraId),
           );
+          proc.once('close', () => {
+            resolve();
+            if (
+              !session.stopping &&
+              this.activeRecordings.get(cameraId) === session
+            ) {
+              this.stopRecordingInternal(cameraId, true).catch(() =>
+                this.logger.warn(
+                  'Recording interrupted for camera ' + cameraId,
+                ),
+              );
+            }
+          });
         });
-      }, durationSec * 1000);
-      session.autoStopTimer.unref();
+      } else {
+        // An offline simulated device is the only permitted fixture source.
+        try {
+          fs.copyFileSync(
+            path.resolve('assets', 'sample-recording.mp4'),
+            outputPath,
+            fs.constants.COPYFILE_EXCL,
+          );
+        } catch {
+          await this.prisma.recording.update({
+            where: { id: createdRecord.id },
+            data: { failed: true, endedAt: new Date() },
+          });
+          throw new ServiceUnavailableException(
+            'Mock fixture could not be saved',
+          );
+        }
+      }
+
+      // Auto-stop timer if durationSec is specified (e.g. event-triggered recording)
+      if (durationSec && durationSec > 0) {
+        session.autoStopTimer = setTimeout(() => {
+          this.stopRecordingInternal(cameraId).catch((err) => {
+            this.logger.warn(
+              `Auto-stop recording failed for ${cameraId}: ${(err as Error).message}`,
+            );
+          });
+        }, durationSec * 1000);
+        session.autoStopTimer.unref();
+      }
+
+      this.activeRecordings.set(cameraId, session);
+      this.logger.log(
+        `Started recording for camera ${cameraId} (ID: ${createdRecord.id}, trigger: ${trigger})`,
+      );
+
+      return this.formatRecording(createdRecord);
+    } finally {
+      this.starting.delete(cameraId);
     }
-
-    this.activeRecordings.set(cameraId, session);
-    this.logger.log(
-      `Started recording for camera ${cameraId} (ID: ${createdRecord.id}, trigger: ${trigger})`,
-    );
-
-    return this.formatRecording(createdRecord);
   }
 
   /**
@@ -250,55 +273,68 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Internal stop logic
    */
-  async stopRecordingInternal(cameraId: string): Promise<FormattedRecording> {
+  async stopRecordingInternal(
+    cameraId: string,
+    interrupted = false,
+  ): Promise<FormattedRecording> {
     const session = this.activeRecordings.get(cameraId);
-    if (!session) {
-      throw new BadRequestException(
-        `No active recording session found for camera ${cameraId}`,
-      );
-    }
-
-    if (session.autoStopTimer) {
-      clearTimeout(session.autoStopTimer);
-    }
-
-    if (session.process && !session.process.killed) {
-      try {
-        session.process.kill('SIGINT');
-      } catch {
-        // ignore
-      }
-    }
-
-    this.activeRecordings.delete(cameraId);
-
-    const finishedAt = new Date();
-    const duration = Math.max(
-      1,
-      Math.round((finishedAt.getTime() - session.startedAt.getTime()) / 1000),
+    if (!session) throw new BadRequestException('No active recording');
+    session.stopping ??= this.finalize(session, interrupted).finally(() =>
+      this.activeRecordings.delete(cameraId),
     );
+    return session.stopping;
+  }
 
-    let sizeBytes = 0;
-    if (fs.existsSync(session.filePath)) {
+  private async finalize(
+    session: ActiveRecordingSession,
+    interrupted: boolean,
+  ) {
+    clearTimeout(session.autoStopTimer);
+    if (
+      session.process &&
+      session.closed &&
+      session.process.exitCode === null &&
+      session.process.signalCode === null
+    ) {
+      const proc = session.process;
+      proc.kill('SIGINT');
+      const kill = setTimeout(() => proc.kill('SIGKILL'), 8000);
       try {
-        const stat = fs.statSync(session.filePath);
-        sizeBytes = stat.size;
-      } catch {
-        sizeBytes = 0;
+        await session.closed;
+      } finally {
+        clearTimeout(kill);
       }
     }
-
+    // Wait for the MP4 index and validate the video track before offering playback.
+    let failed = interrupted;
+    try {
+      const { stdout } = await promisify(execFile)(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=duration',
+          '-of',
+          'default=nw=1:nk=1',
+          session.filePath,
+        ],
+        { timeout: 5000 },
+      );
+      if (!(Number(stdout) > 0)) failed = true;
+    } catch {
+      failed = true;
+    }
     const updated = await this.prisma.recording.update({
       where: { id: session.recordingId },
-      data: {
-        endedAt: finishedAt,
-      },
+      data: { endedAt: new Date(), failed },
     });
-
-    this.logger.log(
-      `Stopped recording for camera ${cameraId} (Duration: ${duration}s, Size: ${sizeBytes} bytes)`,
-    );
-
+    if (failed)
+      throw new ServiceUnavailableException(
+        'Recording was interrupted or no playable video was captured.',
+      );
     return this.formatRecording(updated);
   }
 
@@ -361,23 +397,22 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Resolves safe local path for playback streaming
    */
-  getRecordingFilePath(cameraId: string, filename: string): string | null {
-    const safeFilename = path.basename(filename);
-    const safeCameraId = path.basename(cameraId);
-
-    const candidatePaths = [
-      path.join(this.baseRecordingsPath, safeCameraId, safeFilename),
-      path.join(process.cwd(), 'recordings', safeCameraId, safeFilename),
-      path.join(process.cwd(), 'backend', 'recordings', safeCameraId, safeFilename),
-    ];
-
-    for (const targetPath of candidatePaths) {
-      if (fs.existsSync(targetPath)) {
-        return targetPath;
-      }
-    }
-
-    return null;
+  async getRecordingFilePath(
+    cameraId: string,
+    filename: string,
+  ): Promise<string | null> {
+    if (!/^rec_\d+\.mp4$/.test(filename)) return null;
+    const filePath = path.resolve(this.baseRecordingsPath, cameraId, filename);
+    const record = await this.prisma.recording.findFirst({
+      where: { cameraId, filePath, endedAt: { not: null }, failed: false },
+      select: { id: true },
+    });
+    if (
+      !record ||
+      (await fs.promises.realpath(filePath).catch(() => null)) !== filePath
+    )
+      return null;
+    return filePath;
   }
 
   /**
@@ -389,11 +424,12 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     );
     const expiredRecordings = await this.prisma.recording.findMany({
       where: {
+        endedAt: { not: null },
         startedAt: { lt: cutoffDate },
       },
     });
 
-    let deletedCount = 0;
+    const removed: string[] = [];
     for (const rec of expiredRecordings) {
       try {
         if (fs.existsSync(rec.filePath)) {
@@ -403,14 +439,16 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `Failed to delete recording file ${rec.filePath}: ${(err as Error).message}`,
         );
+        continue;
       }
-      deletedCount++;
+      removed.push(rec.id);
     }
 
-    if (expiredRecordings.length > 0) {
+    const deletedCount = removed.length;
+    if (deletedCount > 0) {
       await this.prisma.recording.deleteMany({
         where: {
-          id: { in: expiredRecordings.map((r) => r.id) },
+          id: { in: removed },
         },
       });
       this.logger.log(
@@ -450,7 +488,8 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
     return {
       id: record.id,
       cameraId: record.cameraId,
-      filePath: record.filePath,
+      filePath: filename,
+      failed: record.failed ?? false,
       videoUrl: `/recordings/${record.cameraId}/${filename}`,
       duration,
       sizeBytes,
@@ -458,78 +497,5 @@ export class RecordingsService implements OnModuleInit, OnModuleDestroy {
       startedAt: record.startedAt,
       finishedAt: record.endedAt ?? null,
     };
-  }
-
-  /**
-   * Copies a valid, playable sample MP4 video into the target recording path
-   */
-  private writeSampleRecordingFile(outputPath: string): void {
-    const candidatePaths = [
-      path.join(__dirname, 'assets', 'sample-recording.mp4'),
-      path.join(process.cwd(), 'src', 'recordings', 'assets', 'sample-recording.mp4'),
-      path.join(process.cwd(), 'backend', 'src', 'recordings', 'assets', 'sample-recording.mp4'),
-      path.join(process.cwd(), 'assets', 'sample-recording.mp4'),
-      path.join(process.cwd(), 'backend', 'assets', 'sample-recording.mp4'),
-    ];
-
-    for (const p of candidatePaths) {
-      if (fs.existsSync(p)) {
-        try {
-          fs.copyFileSync(p, outputPath);
-          return;
-        } catch (err) {
-          this.logger.warn(
-            `Failed to copy sample recording from ${p}: ${(err as Error).message}`,
-          );
-        }
-      }
-    }
-
-    // Fallback: minimal valid placeholder buffer
-    try {
-      fs.writeFileSync(outputPath, Buffer.alloc(1024, 0));
-    } catch {
-      // ignore
-    }
-  }
-
-  /**
-   * Scans existing recording files and replaces corrupt zero-filled files with valid MP4 video
-   */
-  private upgradeExistingCorruptRecordings(): void {
-    try {
-      const searchDirs = [
-        this.baseRecordingsPath,
-        path.join(process.cwd(), 'recordings'),
-        path.join(process.cwd(), 'backend', 'recordings'),
-      ];
-
-      for (const baseDir of searchDirs) {
-        if (!fs.existsSync(baseDir)) continue;
-        const cameraDirs = fs.readdirSync(baseDir);
-        for (const camDir of cameraDirs) {
-          const fullCamDir = path.join(baseDir, camDir);
-          try {
-            if (!fs.statSync(fullCamDir).isDirectory()) continue;
-            const files = fs.readdirSync(fullCamDir);
-            for (const file of files) {
-              if (file.endsWith('.mp4')) {
-                const fullFilePath = path.join(fullCamDir, file);
-                const stat = fs.statSync(fullFilePath);
-                if (stat.size <= 1024) {
-                  this.writeSampleRecordingFile(fullFilePath);
-                }
-              }
-            }
-          } catch {
-            // Ignore single folder scan errors
-          }
-        }
-      }
-    } catch (err) {
-      this.logger.debug(
-        `Could not scan legacy recordings for upgrade: ${(err as Error).message}`,
-      );
-    }
   }
 }

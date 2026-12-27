@@ -3,3 +3,13 @@ dist
 .env
 npm-debug.log*
 .git
+
+.env.*
+.venv
+models
+streams
+recordings
+coverage
+**/*.key
+**/*.pem
+__pycache__

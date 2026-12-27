@@ -283,44 +283,85 @@ describe('DetectionService', () => {
     });
   });
   it('emits selected-zone person notifications with a cooldown', async () => {
-    prisma.camera.findFirst.mockResolvedValue({ id: 'cam-1', name: 'Driveway', status: 'CONNECTED', pluginType: 'RTSP' });
+    prisma.camera.findFirst.mockResolvedValue({
+      id: 'cam-1',
+      name: 'Driveway',
+      status: 'CONNECTED',
+      pluginType: 'RTSP',
+    });
     const zone = { x: 0, y: 0, width: 0.5, height: 1 };
     (service as any).detectionStates.set('cam-1', { enabled: true, zone });
-    const inference = jest.spyOn(service, 'runDetectionInference').mockResolvedValue([
-      { label: 'person', confidence: 0.9, box: { x: 1, y: 1, width: 10, height: 10 } },
-    ]);
+    const inference = jest
+      .spyOn(service, 'runDetectionInference')
+      .mockResolvedValue([
+        {
+          label: 'person',
+          confidence: 0.9,
+          box: { x: 1, y: 1, width: 10, height: 10 },
+        },
+      ]);
     await (service as any).runMonitoringTick('user-1', 'cam-1');
     await (service as any).runMonitoringTick('user-1', 'cam-1');
     expect(inference).toHaveBeenCalledWith(null, 'RTSP', zone);
     expect(eventsService.recordAndEmitEvent).toHaveBeenCalledTimes(1);
-    expect(eventsService.recordAndEmitEvent).toHaveBeenCalledWith('cam-1', 'DETECTION', expect.objectContaining({ zone, cameraName: 'Driveway', eventType: 'PERSON_ENTERED' }));
+    expect(eventsService.recordAndEmitEvent).toHaveBeenCalledWith(
+      'cam-1',
+      'DETECTION',
+      expect.objectContaining({
+        zone,
+        cameraName: 'Driveway',
+        eventType: 'PERSON_ENTERED',
+      }),
+    );
     inference.mockResolvedValue([]);
     await (service as any).runMonitoringTick('user-1', 'cam-1');
     expect(eventsService.recordAndEmitEvent).toHaveBeenCalledTimes(1);
     await (service as any).runMonitoringTick('user-1', 'cam-1');
-    expect(eventsService.recordAndEmitEvent).toHaveBeenLastCalledWith('cam-1', 'DETECTION', expect.objectContaining({ eventType: 'PERSON_EXITED', personCount: 0 }));
+    expect(eventsService.recordAndEmitEvent).toHaveBeenLastCalledWith(
+      'cam-1',
+      'DETECTION',
+      expect.objectContaining({ eventType: 'PERSON_EXITED', personCount: 0 }),
+    );
     await (service as any).runMonitoringTick('user-1', 'cam-1');
     expect(eventsService.recordAndEmitEvent).toHaveBeenCalledTimes(2);
-
   });
 
   it('does not emit an in-flight result after detection is switched off', async () => {
-    prisma.camera.findFirst.mockResolvedValue({ status: 'CONNECTED', pluginType: 'RTSP' });
+    prisma.camera.findFirst.mockResolvedValue({
+      status: 'CONNECTED',
+      pluginType: 'RTSP',
+    });
     (service as any).detectionStates.set('cam-1', { enabled: true });
     let finish!: (value: any) => void;
-    jest.spyOn(service, 'runDetectionInference').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    jest.spyOn(service, 'runDetectionInference').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const tick = (service as any).runMonitoringTick('user-1', 'cam-1');
     await Promise.resolve();
     await service.toggleDetectionMode('user-1', 'cam-1', false);
-    finish([{ label: 'person', confidence: 0.9, box: { x: 0, y: 0, width: 1, height: 1 } }]);
+    finish([
+      {
+        label: 'person',
+        confidence: 0.9,
+        box: { x: 0, y: 0, width: 1, height: 1 },
+      },
+    ]);
     await tick;
     expect(eventsService.recordAndEmitEvent).not.toHaveBeenCalled();
   });
 
   it('rejects a zone outside the video', async () => {
     prisma.camera.findFirst.mockResolvedValue({ status: 'CONNECTED' });
-    await expect(service.toggleDetectionMode('user-1', 'cam-1', true, 2000,
-      { x: 0.9, y: 0, width: 0.5, height: 1 })).rejects.toThrow('Zone must fit');
+    await expect(
+      service.toggleDetectionMode('user-1', 'cam-1', true, 2000, {
+        x: 0.9,
+        y: 0,
+        width: 0.5,
+        height: 1,
+      }),
+    ).rejects.toThrow('Zone must fit');
   });
-
 });

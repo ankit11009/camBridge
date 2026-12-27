@@ -8,6 +8,7 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const setAuth = useAuthStore((state) => state.setAuth);
 
+  const [registrationCode, setRegistrationCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -18,8 +19,8 @@ export function RegisterPage() {
     e.preventDefault();
     setErrorMessage('');
 
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters');
+    if (password.length < 10) {
+      setErrorMessage('Password must be at least 10 characters');
       return;
     }
 
@@ -31,7 +32,7 @@ export function RegisterPage() {
     setLoading(true);
 
     try {
-      const data = await authApi.register(email.trim(), password);
+      const data = await authApi.register(email.trim(), password, registrationCode.trim() || undefined);
       setAuth(data.user, data.accessToken, data.refreshToken);
       navigate('/');
     } catch (err: any) {
@@ -64,6 +65,12 @@ export function RegisterPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            <label className="block text-xs font-medium text-[#253D2C]">Registration code
+              <input type="password" autoComplete="off" value={registrationCode}
+                onChange={e => setRegistrationCode(e.target.value)}
+                placeholder="Required on private installations"
+                className="block mt-1.5 w-full px-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-xl text-sm" />
+            </label>
             <div>
               <label className="block text-xs font-medium text-[#253D2C] mb-1.5">Email address</label>
               <div className="relative">
@@ -92,7 +99,7 @@ export function RegisterPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 10 characters"
                   className="w-full pl-10 pr-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-xl text-sm text-[#253D2C] placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
                 />
               </div>

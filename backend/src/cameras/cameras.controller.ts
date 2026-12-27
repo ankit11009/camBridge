@@ -1,5 +1,6 @@
 import {
   Controller,
+  BadRequestException,
   Get,
   Post,
   Body,
@@ -108,7 +109,19 @@ export class CamerasController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
-    const limitNum = limit ? parseInt(limit, 10) : 50;
+    const limitNum = limit ? Number(limit) : 50;
+    if (
+      !Number.isSafeInteger(limitNum) ||
+      limitNum < 1 ||
+      (type && !Object.values(EventType).includes(type)) ||
+      (search !== undefined && typeof search !== 'string') ||
+      [startDate, endDate].some(
+        (value) =>
+          value !== undefined &&
+          (typeof value !== 'string' || !Number.isFinite(Date.parse(value))),
+      )
+    )
+      throw new BadRequestException('Invalid event filters');
     return this.camerasService.getCameraEvents(
       userId,
       id,
@@ -127,6 +140,18 @@ export class CamerasController {
     @Param('id') id: string,
     @Body() body: { type?: EventType; payload?: Record<string, any> },
   ) {
+    if (
+      body?.type !== undefined &&
+      !Object.values(EventType).includes(body.type)
+    )
+      throw new BadRequestException('Invalid event type');
+    if (
+      body?.payload !== undefined &&
+      (!body.payload ||
+        typeof body.payload !== 'object' ||
+        Array.isArray(body.payload))
+    )
+      throw new BadRequestException('Invalid event payload');
     return this.camerasService.triggerCameraEvent(
       userId,
       id,

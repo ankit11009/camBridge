@@ -86,7 +86,9 @@ export class EncryptionService {
       try {
         return this.decrypt<Record<string, unknown>>(storedConfig._encrypted);
       } catch {
-        return {};
+        throw new Error(
+          'Saved camera credentials could not be decrypted. Check CRYPTO_KEY.',
+        );
       }
     }
 

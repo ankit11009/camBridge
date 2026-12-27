@@ -8,6 +8,7 @@ export interface Camera {
   ownerId: string;
   name: string;
   pluginType: PluginType;
+  recordingStartedAt?: string | null;
   connectionConfig: Record<string, unknown>;
   status: CameraStatus;
   lastSeenAt?: string | null;
@@ -62,6 +63,7 @@ export interface Recording {
   id: string;
   cameraId: string;
   filePath: string;
+  failed?: boolean;
   videoUrl: string;
   duration: number | null;
   sizeBytes: number | null;

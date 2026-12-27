@@ -17,7 +17,12 @@ import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 
-export interface MotionZone { x: number; y: number; width: number; height: number; }
+export interface MotionZone {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface CameraDetectionStatus {
   zone?: MotionZone;
@@ -33,8 +38,12 @@ export interface CameraDetectionStatus {
 @Injectable()
 export class DetectionService implements OnModuleDestroy {
   private readonly logger = new Logger(DetectionService.name);
+  private activeDetectors = 0;
   private readonly activeMonitors = new Map<string, NodeJS.Timeout>();
-  private readonly zonePresence = new Map<string, { occupied: boolean; misses: number }>();
+  private readonly zonePresence = new Map<
+    string,
+    { occupied: boolean; misses: number }
+  >();
   private readonly lastAlertTimes = new Map<string, number>();
   private readonly detectionStates = new Map<string, CameraDetectionStatus>();
   private readonly sessions = new Map<string, string>();
@@ -76,9 +85,15 @@ export class DetectionService implements OnModuleDestroy {
       throw new NotFoundException(`Camera ${cameraId} not found`);
     }
 
-    if (![zone.x, zone.y, zone.width, zone.height].every(Number.isFinite) ||
-      zone.x < 0 || zone.y < 0 || zone.width <= 0 || zone.height <= 0 ||
-      zone.x + zone.width > 1.000001 || zone.y + zone.height > 1.000001) {
+    if (
+      ![zone.x, zone.y, zone.width, zone.height].every(Number.isFinite) ||
+      zone.x < 0 ||
+      zone.y < 0 ||
+      zone.width <= 0 ||
+      zone.height <= 0 ||
+      zone.x + zone.width > 1.000001 ||
+      zone.y + zone.height > 1.000001
+    ) {
       throw new BadRequestException('Zone must fit inside the video frame');
     }
     this.sessions.set(cameraId, randomUUID());
@@ -190,7 +205,16 @@ export class DetectionService implements OnModuleDestroy {
         where: { id: cameraId, ownerId: userId },
       });
 
-      if (!camera || camera.status !== 'CONNECTED') {
+      if (!camera) {
+        clearInterval(this.activeMonitors.get(cameraId));
+        this.activeMonitors.delete(cameraId);
+        this.sessions.delete(cameraId);
+        this.detectionStates.delete(cameraId);
+        this.lastAlertTimes.delete(cameraId);
+        this.zonePresence.delete(cameraId);
+        return;
+      }
+      if (camera.status !== 'CONNECTED') {
         const state = this.detectionStates.get(cameraId);
         if (state) state.running = false;
         return;
@@ -203,7 +227,10 @@ export class DetectionService implements OnModuleDestroy {
       );
       const m3u8Path = path.join(streamDir, 'stream.m3u8');
       let frameCaptured = false;
-      const snapshotPath = path.join(streamDir, `auto_snapshot_${sessionId}.jpg`);
+      const snapshotPath = path.join(
+        streamDir,
+        `auto_snapshot_${sessionId}.jpg`,
+      );
 
       if (fs.existsSync(m3u8Path)) {
         try {
@@ -220,21 +247,29 @@ export class DetectionService implements OnModuleDestroy {
         frameCaptured ? snapshotPath : null,
         camera.pluginType,
         sessionState.zone,
+      ).finally(() =>
+        fs.promises.rm(snapshotPath, { force: true }).catch(() => undefined),
       );
 
       const activeState = this.detectionStates.get(cameraId);
       if (!activeState?.enabled || activeState !== sessionState) return;
       activeState.running = true;
       activeState.error = null;
-      const people = detections.filter(d => d.label === 'person');
+      const people = detections.filter((d) => d.label === 'person');
       activeState.personCount = people.length;
-      const presence = this.zonePresence.get(cameraId) || { occupied: false, misses: 0 };
+      const presence = this.zonePresence.get(cameraId) || {
+        occupied: false,
+        misses: 0,
+      };
       this.zonePresence.set(cameraId, presence);
       let eventType: string | null = null;
       const now = Date.now();
       if (people.length) {
-        eventType = !presence.occupied ? 'PERSON_ENTERED' :
-          now - (this.lastAlertTimes.get(cameraId) || 0) >= 10000 ? 'PERSON_PRESENT' : null;
+        eventType = !presence.occupied
+          ? 'PERSON_ENTERED'
+          : now - (this.lastAlertTimes.get(cameraId) || 0) >= 10000
+            ? 'PERSON_PRESENT'
+            : null;
         presence.occupied = true;
         presence.misses = 0;
         activeState.lastDetectedAt = new Date().toISOString();
@@ -246,18 +281,26 @@ export class DetectionService implements OnModuleDestroy {
       if (eventType) {
         this.lastAlertTimes.set(cameraId, now);
         await this.eventsService.recordAndEmitEvent(cameraId, 'DETECTION', {
-          source: 'automated_monitor', sourceId: cameraId,
-          eventType, cameraName: camera.name, zone: sessionState.zone,
-          personCount: people.length, detections: people,
-          primaryDetection: people[0], analyzedAt: new Date().toISOString(), frameCount: 1,
+          source: 'automated_monitor',
+          sourceId: cameraId,
+          eventType,
+          cameraName: camera.name,
+          zone: sessionState.zone,
+          personCount: people.length,
+          detections: people,
+          primaryDetection: people[0],
+          analyzedAt: new Date().toISOString(),
+          frameCount: 1,
         });
       }
-
     } catch (err) {
       const state = this.detectionStates.get(cameraId);
       if (state === sessionState) {
         state.running = false;
-        state.error = err instanceof ServiceUnavailableException ? err.message : 'Waiting for camera frames. Check the stream and detector setup.';
+        state.error =
+          err instanceof ServiceUnavailableException
+            ? err.message
+            : 'Waiting for camera frames. Check the stream and detector setup.';
       }
       throw err;
     } finally {
@@ -277,7 +320,9 @@ export class DetectionService implements OnModuleDestroy {
       throw new NotFoundException(`Camera ${cameraId} not found`);
     }
 
-    this.logger.log(`Detecting people with YOLO on live camera feed for ${cameraId}`);
+    this.logger.log(
+      `Detecting people with YOLO on live camera feed for ${cameraId}`,
+    );
 
     // Grab frame from live HLS stream or generate snapshot buffer
     const streamDir = path.join(
@@ -287,7 +332,10 @@ export class DetectionService implements OnModuleDestroy {
     );
     const m3u8Path = path.join(streamDir, 'stream.m3u8');
     let frameCaptured = false;
-    const snapshotPath = path.join(streamDir, 'snapshot.jpg');
+    const snapshotPath = path.join(
+      streamDir,
+      'snapshot_' + randomUUID() + '.jpg',
+    );
 
     if (fs.existsSync(m3u8Path)) {
       try {
@@ -305,6 +353,8 @@ export class DetectionService implements OnModuleDestroy {
       frameCaptured ? snapshotPath : null,
       camera.pluginType,
       this.detectionStates.get(cameraId)?.zone,
+    ).finally(() =>
+      fs.promises.rm(snapshotPath, { force: true }).catch(() => undefined),
     );
 
     const payload: DetectionEventPayload = {
@@ -345,7 +395,7 @@ export class DetectionService implements OnModuleDestroy {
       where: { id: recordingId, cameraId },
     });
 
-    if (!recording) {
+    if (!recording || recording.failed) {
       throw new NotFoundException(`Recording ${recordingId} not found`);
     }
 
@@ -356,7 +406,7 @@ export class DetectionService implements OnModuleDestroy {
     let frameCaptured = false;
     const snapshotPath = path.join(
       path.dirname(recording.filePath),
-      `snap_${recordingId}.jpg`,
+      `snap_${randomUUID()}.jpg`,
     );
 
     if (fs.existsSync(recording.filePath)) {
@@ -375,6 +425,8 @@ export class DetectionService implements OnModuleDestroy {
       frameCaptured ? snapshotPath : null,
       'RECORDING',
       this.detectionStates.get(cameraId)?.zone,
+    ).finally(() =>
+      fs.promises.rm(snapshotPath, { force: true }).catch(() => undefined),
     );
 
     const payload: DetectionEventPayload = {
@@ -406,6 +458,11 @@ export class DetectionService implements OnModuleDestroy {
         'No video frame available. Connect the camera and wait for its stream, or check that the recording exists.',
       );
     }
+    if (this.activeDetectors >= 2)
+      throw new ServiceUnavailableException(
+        'Detector busy. Retry after the current samples finish.',
+      );
+    this.activeDetectors++;
     const externalScript = path.join(process.cwd(), 'scripts', 'detect.py');
     try {
       return await this.invokeExternalDetector(externalScript, framePath, zone);
@@ -414,10 +471,16 @@ export class DetectionService implements OnModuleDestroy {
       throw new ServiceUnavailableException(
         'YOLO unavailable. Install scripts/requirements.txt, run scripts/setup_detector.py, and check DETECTION_PYTHON / DETECTION_MODEL.',
       );
+    } finally {
+      this.activeDetectors--;
     }
   }
 
-  private extractFrame(inputPath: string, outputPath: string, seekSeconds = 0): Promise<void> {
+  private extractFrame(
+    inputPath: string,
+    outputPath: string,
+    seekSeconds = 0,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
       const proc = spawn('ffmpeg', [
         '-y',
@@ -466,12 +529,27 @@ export class DetectionService implements OnModuleDestroy {
           (fs.existsSync(path.join(process.cwd(), '.venv/bin/python'))
             ? path.join(process.cwd(), '.venv/bin/python')
             : 'python3'),
-        [scriptPath, imagePath, JSON.stringify(zone || { x: 0, y: 0, width: 1, height: 1 })],
-        { env: { ...process.env,
-          DETECTION_MODEL: this.config?.get<string>('DETECTION_MODEL') || process.env.DETECTION_MODEL,
-          DETECTION_CONFIDENCE: this.config?.get<string>('DETECTION_CONFIDENCE') || process.env.DETECTION_CONFIDENCE || '0.5',
-          DETECTION_DEVICE: this.config?.get<string>('DETECTION_DEVICE') || process.env.DETECTION_DEVICE || 'cpu',
-        } },
+        [
+          scriptPath,
+          imagePath,
+          JSON.stringify(zone || { x: 0, y: 0, width: 1, height: 1 }),
+        ],
+        {
+          env: {
+            ...process.env,
+            DETECTION_MODEL:
+              this.config?.get<string>('DETECTION_MODEL') ||
+              process.env.DETECTION_MODEL,
+            DETECTION_CONFIDENCE:
+              this.config?.get<string>('DETECTION_CONFIDENCE') ||
+              process.env.DETECTION_CONFIDENCE ||
+              '0.5',
+            DETECTION_DEVICE:
+              this.config?.get<string>('DETECTION_DEVICE') ||
+              process.env.DETECTION_DEVICE ||
+              'cpu',
+          },
+        },
       );
       let stdout = '';
       let stderr = '';

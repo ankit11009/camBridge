@@ -65,6 +65,7 @@ describe('RecordingsService', () => {
     it('starts manual recording session and persists record in database', async () => {
       prisma.camera.findFirst.mockResolvedValue({
         id: 'cam-rec-1',
+        pluginType: 'MOCK',
         ownerId: 'user-1',
       });
 
@@ -85,6 +86,18 @@ describe('RecordingsService', () => {
       expect(service.isRecording('cam-rec-1')).toBe(true);
     });
 
+    it('never substitutes a sample for an offline RTSP camera', async () => {
+      prisma.camera.findFirst.mockResolvedValue({
+        id: 'offline',
+        pluginType: 'RTSP',
+        status: 'DISCONNECTED',
+      });
+      await expect(service.startRecording('user-1', 'offline')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.recording.create).not.toHaveBeenCalled();
+    });
+
     it('throws NotFoundException if camera does not belong to user', async () => {
       prisma.camera.findFirst.mockResolvedValue(null);
 
@@ -96,6 +109,7 @@ describe('RecordingsService', () => {
     it('throws BadRequestException if camera is already recording', async () => {
       prisma.camera.findFirst.mockResolvedValue({
         id: 'cam-rec-1',
+        pluginType: 'MOCK',
         ownerId: 'user-1',
       });
       prisma.recording.create.mockResolvedValue({
@@ -118,6 +132,7 @@ describe('RecordingsService', () => {
     it('stops active recording and updates duration and size', async () => {
       prisma.camera.findFirst.mockResolvedValue({
         id: 'cam-rec-1',
+        pluginType: 'MOCK',
         ownerId: 'user-1',
       });
       prisma.recording.create.mockResolvedValue({

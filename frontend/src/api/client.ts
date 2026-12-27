@@ -7,6 +7,7 @@ export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 35000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -14,6 +15,7 @@ export const apiClient = axios.create({
 
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    if (config.url?.endsWith('/detect')) config.timeout = 95000;
     const token = useAuthStore.getState().accessToken;
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -25,6 +27,29 @@ apiClient.interceptors.request.use(
 
 interface CustomRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
+}
+
+let pending: Promise<string> | undefined;
+export function refreshSession() {
+  const { refreshToken } = useAuthStore.getState();
+  if (!refreshToken) return Promise.reject(new Error('Session expired'));
+  pending ??= axios.post(API_BASE_URL + '/auth/refresh', { refreshToken },
+    { withCredentials: true, timeout: 15000 }).then(({ data }) => {
+      if (useAuthStore.getState().refreshToken !== refreshToken) throw new Error('Session changed');
+      useAuthStore.getState().setAccessToken(data.accessToken);
+      return data.accessToken as string;
+    }).catch(error => {
+      if (error.response?.status === 401 && useAuthStore.getState().refreshToken === refreshToken)
+        useAuthStore.getState().logout();
+      throw error;
+    }).finally(() => { pending = undefined; });
+  return pending;
+}
+
+export async function endSession() {
+  useAuthStore.getState().logout();
+  await pending?.catch(() => {});
+  await axios.post(API_BASE_URL + '/auth/logout', {}, { withCredentials: true, timeout: 5000 });
 }
 
 apiClient.interceptors.response.use(
@@ -50,29 +75,12 @@ apiClient.interceptors.response.use(
 
     if (error.response?.status === 401 && originalRequest && !originalRequest.url?.match(/\/auth\/(login|register)$/) && !originalRequest._retry) {
       originalRequest._retry = true;
-      const refreshToken = useAuthStore.getState().refreshToken;
-
-      if (refreshToken) {
-        try {
-          const res = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-            refreshToken,
-          });
-
-          const newAccessToken = res.data.accessToken;
-          useAuthStore.getState().setAccessToken(newAccessToken);
-
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-          }
-
-          return apiClient(originalRequest);
-        } catch (refreshError) {
-          useAuthStore.getState().logout();
-          return Promise.reject(refreshError);
-        }
-      } else {
+      if (!useAuthStore.getState().refreshToken) {
         useAuthStore.getState().logout();
+        return Promise.reject(error);
       }
+      await refreshSession();
+      return apiClient(originalRequest);
     }
 
     const url = originalRequest?.url || '';

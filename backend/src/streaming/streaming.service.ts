@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -28,15 +32,27 @@ export class StreamingService {
     return path.join(this.baseStreamsPath, cameraId);
   }
 
-  startStream(
+  async startStream(
     cameraId: string,
-    rtspUrl: string,
+    rtspUrl: string | null,
     onError?: (error: Error) => void,
-  ): StreamSource {
+  ): Promise<StreamSource> {
     const outputDir = this.getStreamDirectory(cameraId);
-    this.ffmpegService.startStream(cameraId, rtspUrl, outputDir, onError);
-
-    return this.getStreamSource(cameraId);
+    const info = this.ffmpegService.startStream(
+      cameraId,
+      rtspUrl,
+      outputDir,
+      onError,
+    );
+    // Never mark a device online just because the FFmpeg process spawned.
+    while (this.ffmpegService.getProcessInfo(cameraId) === info) {
+      if (fs.existsSync(info.playlistPath))
+        return this.getStreamSource(cameraId);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new ServiceUnavailableException(
+      'No live video received. Check camera availability and credentials.',
+    );
   }
 
   stopStream(cameraId: string): boolean {

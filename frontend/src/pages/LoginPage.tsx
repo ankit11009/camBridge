@@ -63,7 +63,7 @@ export function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="demo@cambridge.dev"
+                  placeholder="you@example.com"
                   className="w-full pl-10 pr-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-xl text-sm text-[#253D2C] placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
                 />
               </div>

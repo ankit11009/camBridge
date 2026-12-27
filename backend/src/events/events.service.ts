@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { EventsGateway } from './events.gateway';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -17,7 +21,7 @@ export class EventsService {
     lastSeenAt?: string | Date | null,
   ) {
     this.logger.log(`Emitting camera:status for ${cameraId} -> ${status}`);
-    this.gateway.broadcastCameraStatus(cameraId, status, lastSeenAt);
+
     this.recordAndEmitEvent(cameraId, 'STATUS', { status, lastSeenAt }).catch(
       (err) => {
         this.logger.debug(
@@ -35,6 +39,7 @@ export class EventsService {
     let savedEvent = null;
     try {
       savedEvent = await this.prisma.event.create({
+        include: { camera: { select: { ownerId: true } } },
         data: {
           cameraId,
           type,
@@ -47,13 +52,28 @@ export class EventsService {
       );
     }
 
-    this.gateway.broadcastCameraEvent(
-      cameraId,
-      type,
-      payload,
-      savedEvent?.createdAt,
-    );
-    return savedEvent;
+    if (!savedEvent)
+      throw new ServiceUnavailableException('Unable to save camera event');
+    const { camera, ...event } = savedEvent;
+    if (camera) {
+      if (type === 'STATUS') {
+        const status = payload as { status: string; lastSeenAt?: Date };
+        this.gateway.broadcastCameraStatus(
+          camera.ownerId,
+          cameraId,
+          status.status,
+          status.lastSeenAt,
+        );
+      }
+      this.gateway.broadcastCameraEvent(
+        camera.ownerId,
+        cameraId,
+        type,
+        payload,
+        event.createdAt,
+      );
+    }
+    return event;
   }
 
   async getEvents(

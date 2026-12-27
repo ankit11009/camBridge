@@ -8,7 +8,15 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { IsBoolean, IsInt, IsOptional, Min, Max, IsNumber, ValidateNested } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  Min,
+  Max,
+  IsNumber,
+  ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 import { DetectionService } from './detection.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';

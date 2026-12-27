@@ -1,103 +1,79 @@
 import {
   WebSocketGateway,
   WebSocketServer,
-  SubscribeMessage,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
   OnGatewayInit,
-  MessageBody,
-  ConnectedSocket,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import { Server } from 'socket.io';
 import { corsOptions } from '../common/cors.config';
 
-@WebSocketGateway({
-  cors: corsOptions,
-})
-export class EventsGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
-{
-  @WebSocketServer()
-  server!: Server;
+@WebSocketGateway({ cors: corsOptions })
+export class EventsGateway implements OnGatewayInit {
+  @WebSocketServer() server!: Server;
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
+  ) {}
 
-  private readonly logger = new Logger(EventsGateway.name);
-
-  afterInit() {
-    this.logger.log('Events WebSocket Gateway initialized.');
-  }
-
-  handleConnection(client: Socket) {
-    this.logger.log(`Client connected: ${client.id}`);
-  }
-
-  handleDisconnect(client: Socket) {
-    this.logger.log(`Client disconnected: ${client.id}`);
-  }
-
-  @SubscribeMessage('subscribe:camera')
-  handleSubscribeCamera(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { cameraId: string },
-  ) {
-    if (data?.cameraId) {
-      const room = `camera:${data.cameraId}`;
-      client.join(room);
-      this.logger.log(`Client ${client.id} joined room ${room}`);
-      return { event: 'subscribed', data: { cameraId: data.cameraId } };
-    }
-  }
-
-  @SubscribeMessage('unsubscribe:camera')
-  handleUnsubscribeCamera(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { cameraId: string },
-  ) {
-    if (data?.cameraId) {
-      const room = `camera:${data.cameraId}`;
-      client.leave(room);
-      this.logger.log(`Client ${client.id} left room ${room}`);
-      return { event: 'unsubscribed', data: { cameraId: data.cameraId } };
-    }
+  afterInit(server: Server) {
+    // Clients cannot grant themselves access by subscribing to a camera ID.
+    server.use(async (client, next) => {
+      try {
+        const payload = await this.jwt.verifyAsync(
+          client.handshake.auth?.token,
+          {
+            secret: this.config.get(
+              'JWT_ACCESS_SECRET',
+              'default_access_secret_for_dev_only',
+            ),
+            algorithms: ['HS256'],
+          },
+        );
+        if (!payload.sub || !Number.isFinite(payload.exp)) throw new Error();
+        client.data.ownerId = payload.sub;
+        client.data.expiry = payload.exp * 1000;
+        next();
+      } catch {
+        next(new Error('Authentication required'));
+      }
+    });
+    server.on('connection', (client) => {
+      client.join('owner:' + client.data.ownerId);
+      const timer = setTimeout(
+        () => client.disconnect(true),
+        Math.max(0, client.data.expiry - Date.now()),
+      );
+      timer.unref();
+      client.once('disconnect', () => clearTimeout(timer));
+    });
   }
 
   broadcastCameraStatus(
+    ownerId: string,
     cameraId: string,
     status: string,
     lastSeenAt?: string | Date | null,
   ) {
-    const payload = {
+    this.server?.to('owner:' + ownerId).emit('camera:status', {
       cameraId,
       status,
-      lastSeenAt: lastSeenAt
-        ? new Date(lastSeenAt).toISOString()
-        : new Date().toISOString(),
-    };
-
-    if (this.server) {
-      // Broadcast to specific room for detailed camera page
-      // Also broadcast globally so dashboard list view updates immediately
-      this.server.emit('camera:status', payload);
-    }
+      lastSeenAt: new Date(lastSeenAt ?? Date.now()).toISOString(),
+    });
   }
 
   broadcastCameraEvent(
+    ownerId: string,
     cameraId: string,
     type: string,
     payload: unknown,
-    createdAt?: string | Date,
+    createdAt: Date,
   ) {
-    const eventData = {
+    this.server?.to('owner:' + ownerId).emit('camera:event', {
       cameraId,
       type,
       payload,
-      createdAt: createdAt
-        ? new Date(createdAt).toISOString()
-        : new Date().toISOString(),
-    };
-
-    if (this.server) {
-      this.server.emit('camera:event', eventData);
-    }
+      createdAt: createdAt.toISOString(),
+    });
   }
 }

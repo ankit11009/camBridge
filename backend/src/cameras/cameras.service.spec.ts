@@ -47,6 +47,8 @@ describe('CamerasService', () => {
   let recordingsService: {
     handleMotionEvent: jest.Mock;
     isRecording: jest.Mock;
+    getActiveSession: jest.Mock;
+    removeCameraFiles: jest.Mock;
     stopRecording: jest.Mock;
   };
   let reconnectionService: {
@@ -56,7 +58,9 @@ describe('CamerasService', () => {
 
   beforeEach(async () => {
     prisma = {
-      $transaction: jest.fn().mockImplementation((promises) => Promise.all(promises)),
+      $transaction: jest
+        .fn()
+        .mockImplementation((promises) => Promise.all(promises)),
       camera: {
         create: jest.fn(),
         findMany: jest.fn(),
@@ -112,6 +116,8 @@ describe('CamerasService', () => {
 
     recordingsService = {
       handleMotionEvent: jest.fn().mockResolvedValue(undefined),
+      getActiveSession: jest.fn(),
+      removeCameraFiles: jest.fn(),
       isRecording: jest.fn().mockReturnValue(false),
       stopRecording: jest.fn().mockResolvedValue({}),
     };
@@ -239,23 +245,39 @@ describe('CamerasService', () => {
 
   describe('connect', () => {
     it('serializes rapid statuses and does not overwrite ERROR with a stale connect result', async () => {
-      prisma.camera.findFirst.mockResolvedValue({ id: 'cam-1', ownerId: 'user-1', pluginType: PluginType.RTSP, connectionConfig: {} });
-      let finishConnected!: () => void;
-      prisma.camera.update.mockImplementation(({ data }: any) => data.status === 'CONNECTED'
-        ? new Promise(resolve => { finishConnected = () => resolve({}); }) : Promise.resolve({}));
-      pluginManager.connect.mockImplementation(async (_id: any, _type: any, _config: any, status: any) => {
-        status('CONNECTING');
-        status('CONNECTED');
-        status('ERROR');
-        return 'CONNECTED';
+      prisma.camera.findFirst.mockResolvedValue({
+        id: 'cam-1',
+        ownerId: 'user-1',
+        pluginType: PluginType.RTSP,
+        connectionConfig: {},
       });
+      let finishConnected!: () => void;
+      prisma.camera.update.mockImplementation(({ data }: any) =>
+        data.status === 'CONNECTED'
+          ? new Promise((resolve) => {
+              finishConnected = () => resolve({});
+            })
+          : Promise.resolve({}),
+      );
+      pluginManager.connect.mockImplementation(
+        async (_id: any, _type: any, _config: any, status: any) => {
+          status('CONNECTING');
+          status('CONNECTED');
+          status('ERROR');
+          return 'CONNECTED';
+        },
+      );
       const pending = service.connect('user-1', 'cam-1');
       for (let i = 0; i < 20 && !finishConnected; i++) await Promise.resolve();
-      expect(eventsService.emitCameraStatus.mock.calls.map((call: any[]) => call[1])).toEqual(['CONNECTING']);
+      expect(
+        eventsService.emitCameraStatus.mock.calls.map((call: any[]) => call[1]),
+      ).toEqual(['CONNECTING']);
       finishConnected();
       const result = await pending;
       expect(result.status).toBe('ERROR');
-      expect(eventsService.emitCameraStatus.mock.calls.map((call: any[]) => call[1])).toEqual(['CONNECTING', 'CONNECTED', 'ERROR']);
+      expect(
+        eventsService.emitCameraStatus.mock.calls.map((call: any[]) => call[1]),
+      ).toEqual(['CONNECTING', 'CONNECTED', 'ERROR']);
     });
 
     it('should delegate to pluginManager and emit status', async () => {
@@ -295,9 +317,10 @@ describe('CamerasService', () => {
       await onStatusChange('DISCONNECTED');
       expect(reconnectionService.scheduleReconnection).not.toHaveBeenCalled();
       expect(eventsService.emitCameraStatus).toHaveBeenCalledWith(
-        'cam-1', 'ERROR', expect.any(Date),
+        'cam-1',
+        'ERROR',
+        expect.any(Date),
       );
-
     });
   });
 
@@ -467,8 +490,13 @@ describe('CamerasService', () => {
 
       const result = await service.remove('user-1', 'cam-1');
 
-      expect(reconnectionService.cancelReconnection).toHaveBeenCalledWith('cam-1');
-      expect(recordingsService.stopRecording).toHaveBeenCalledWith('user-1', 'cam-1');
+      expect(reconnectionService.cancelReconnection).toHaveBeenCalledWith(
+        'cam-1',
+      );
+      expect(recordingsService.stopRecording).toHaveBeenCalledWith(
+        'user-1',
+        'cam-1',
+      );
       expect(pluginManager.removePlugin).toHaveBeenCalledWith('cam-1');
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(result).toEqual({ success: true, id: 'cam-1' });

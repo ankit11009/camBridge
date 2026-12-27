@@ -1,14 +1,15 @@
+import { endSession } from '../../api/client';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { Camera, LogOut, User, Activity } from 'lucide-react';
 import { NotificationBell } from '../NotificationBell';
 
 export function Navbar() {
-  const { user, logout } = useAuthStore();
+  const { user } = useAuthStore();
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    logout();
+    void endSession().catch(() => {});
     navigate('/login');
   };
 

@@ -4,8 +4,12 @@ import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { CameraDetailPage } from './pages/CameraDetailPage';
+import { lazy, Suspense } from 'react';
 import { HealthCheckPage } from './pages/HealthCheckPage';
+
+const CameraDetailPage = lazy(() =>
+  import('./pages/CameraDetailPage').then(({ CameraDetailPage }) => ({ default: CameraDetailPage })),
+);
 
 export default function App() {
   return (
@@ -19,7 +23,14 @@ export default function App() {
         {/* Protected Routes */}
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<DashboardPage />} />
-          <Route path="/cameras/:id" element={<CameraDetailPage />} />
+          <Route
+            path="/cameras/:id"
+            element={
+              <Suspense fallback={<p className="p-6" role="status">Loading camera…</p>}>
+                <CameraDetailPage />
+              </Suspense>
+            }
+          />
           <Route path="/health-check" element={<HealthCheckPage />} />
         </Route>
 

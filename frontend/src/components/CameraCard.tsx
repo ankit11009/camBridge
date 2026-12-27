@@ -165,7 +165,7 @@ export function CameraCard({ camera }: Props) {
                 disabled={deleteMutation.isPending}
                 className="text-xs bg-rose-600 hover:bg-rose-500 text-[#253D2C] px-2 py-2 rounded-lg font-medium transition-colors"
               >
-                Del
+                Delete all clips and camera
               </button>
               <button
                 onClick={() => setIsConfirmingDelete(false)}

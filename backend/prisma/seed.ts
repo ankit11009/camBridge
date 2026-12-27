@@ -4,8 +4,12 @@ import * as bcrypt from 'bcrypt';
 const prisma = new PrismaClient();
 
 async function main() {
-  const email = 'demo@cambridge.dev';
-  const passwordHash = await bcrypt.hash('demo1234', 12);
+  const email = process.env.DEMO_EMAIL?.trim().toLowerCase();
+  const password = process.env.DEMO_PASSWORD;
+  if (process.env.NODE_ENV === 'production' || !email || !password || password.length < 10) {
+    throw new Error('Seeding requires a development environment and explicit DEMO_EMAIL and DEMO_PASSWORD');
+  }
+  const passwordHash = await bcrypt.hash(password, 12);
 
   const user = await prisma.user.upsert({
     where: { email },
@@ -27,7 +31,6 @@ async function main() {
   });
 
   console.log('Seed complete.');
-  console.log(`Demo login -> email: ${email}  password: demo1234`);
 }
 
 main()

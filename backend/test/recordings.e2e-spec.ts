@@ -106,6 +106,15 @@ describe('Recordings & Video Capture (e2e)', () => {
         }),
     },
     recording: {
+      findFirst: jest.fn(({ where }) =>
+        recordings.find(
+          (r) =>
+            r.cameraId === where.cameraId &&
+            r.filePath === where.filePath &&
+            r.endedAt &&
+            !r.failed,
+        ),
+      ),
       create: jest.fn().mockImplementation(({ data }: { data: any }) => {
         const newRecording = {
           id: `rec-db-${Date.now()}`,
@@ -241,12 +250,19 @@ describe('Recordings & Video Capture (e2e)', () => {
     it('serves recorded MP4 clip via GET /recordings/:cameraId/:file with range headers', async () => {
       const res = await request(app.getHttpServer())
         .get(`/recordings/${cameraId}/${recordedFilename}`)
+        .set('Authorization', 'Bearer ' + accessToken)
         .set('Range', 'bytes=0-100')
         .expect(206);
 
       expect(res.headers['content-type']).toBe('video/mp4');
       expect(res.headers['accept-ranges']).toBe('bytes');
       expect(res.headers['content-range']).toContain('bytes 0-100/');
+    });
+
+    it('requires authentication for MP4 downloads', async () => {
+      await request(app.getHttpServer())
+        .get('/recordings/' + cameraId + '/' + recordedFilename)
+        .expect(401);
     });
 
     it('automatically triggers a recording on simulated MOTION event', async () => {
