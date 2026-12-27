@@ -14,10 +14,14 @@ The tested configuration runs one backend on a private network. These checks use
 | Restarts | Persisted status alone could leave the dashboard out of sync with running processes. | Restarted the backend, observed reconnection and recovered a playable saved clip of the same size. Interrupted recordings are marked failed. |
 | Detection | Unit tests alone could not establish actual inference. | Ran YOLO11n on the CPU against live and recorded samples. The automatic monitor saved a PERSON_ENTERED event. The production container also identified a person in a test image. |
 | Web delivery | Direct camera navigation and API requests share a path. | Tested Nginx over HTTPS, deep link reload, live playback, recording and logout. The camera page fit a 390-pixel viewport in Chromium. |
-| Builds | End-to-end checks were absent from the old CI pipeline. | Ran 113 backend unit tests, 45 backend end-to-end tests with database doubles, 21 frontend tests and 4 Python tests. Separate smoke checks exercised PostgreSQL, FFmpeg and Docker Compose. Both npm audits reported zero findings at test time. |
+| Builds | End-to-end checks were absent from the old CI pipeline. | Ran 113 backend unit tests, 45 backend end-to-end tests with database doubles, 21 frontend tests, 4 Python detector tests and 5 deployment tests. Separate smoke checks exercised PostgreSQL, FFmpeg and Docker Compose. Both npm audits reported zero findings at test time. |
 | API | The deployment needed a current HTTP reference. | Validated the OpenAPI document and compared all 27 HTTP operations against the route table logged by NestJS. |
 
 The [CI workflow](../.github/workflows/ci.yml) runs the suites, production npm audits, a disposable database and simulated video, and the Docker HTTPS and detector checks. The browser, interrupted RTSP feed, old-schema upgrade and restart scenarios above were separate integration checks. A clean npm audit only covers reported npm advisories at the time of the check.
+
+## Private deployment rehearsal
+
+The recovery job publishes a synthetic RTSP stream through a private MediaMTX service. It registers test accounts over HTTPS, records a clip, replaces the API container, and runs a backup. It checks that existing volumes block a restore, then restores to empty storage on the disposable runner and checks the original login, saved camera credentials and MP4 checksum. The detector image is tested in a separate job. The SSH port forwards and Chromium playback were checked separately using a local SSH test server. No physical webcam or cloud account was involved.
 
 ## Before relying on real footage
 
