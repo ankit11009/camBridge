@@ -6,14 +6,16 @@ import { LiveVideoPlayer } from './LiveVideoPlayer';
 // Mock hls.js
 vi.mock('hls.js', () => {
   const isSupportedMock = vi.fn().mockReturnValue(true);
-  const HlsMock = vi.fn().mockImplementation(() => ({
-    loadSource: vi.fn(),
-    attachMedia: vi.fn(),
-    on: vi.fn(),
-    destroy: vi.fn(),
-    startLoad: vi.fn(),
-    recoverMediaError: vi.fn(),
-  }));
+  const HlsMock = vi.fn().mockImplementation(function () {
+    return {
+      loadSource: vi.fn(),
+      attachMedia: vi.fn(),
+      on: vi.fn(),
+      destroy: vi.fn(),
+      startLoad: vi.fn(),
+      recoverMediaError: vi.fn(),
+    };
+  });
   (HlsMock as any).isSupported = isSupportedMock;
   (HlsMock as any).Events = {
     MANIFEST_PARSED: 'hlsManifestParsed',

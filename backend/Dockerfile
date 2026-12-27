@@ -11,6 +11,7 @@ COPY . .
 RUN npx prisma generate && npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM base AS runtime
+ENV BIND_ADDRESS=0.0.0.0
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma

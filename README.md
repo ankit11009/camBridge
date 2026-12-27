@@ -46,7 +46,7 @@ flowchart TD
 
 ## Development outside Docker
 
-Use Node 22, npm, FFmpeg with libx264, FFprobe and PostgreSQL 16. Keep the example environment file at the repository root. The backend reads it at runtime. Prisma CLI commands also need DATABASE_URL in the shell.
+Use the latest Node 22.x, npm, FFmpeg with libx264, FFprobe and PostgreSQL 16. Keep the example environment file at the repository root. The backend reads it at runtime. Prisma CLI commands also need DATABASE_URL in the shell.
 
 ~~~sh
 docker compose up -d --wait postgres

@@ -39,7 +39,10 @@ async function bootstrap() {
 
   await app.init();
   await app.get(CamerasService).restoreConnections();
-  await app.listen(port);
+  await app.listen(
+    port,
+    configService.get<string>('BIND_ADDRESS', '127.0.0.1'),
+  );
   logger.log(`CamBridge Backend is running on: http://localhost:${port}`);
   logger.log(`Health endpoint: http://localhost:${port}/health`);
 }
