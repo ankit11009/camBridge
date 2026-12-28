@@ -29,6 +29,21 @@ describe('Private installation settings', () => {
     ).toThrow();
   });
 
+  it('allows code-free signup only on an isolated public demo', () => {
+    const demo = { ...config, PUBLIC_DEMO: '1', REGISTRATION_CODE: '' };
+    expect(validateConfig(demo)).toEqual(demo);
+    const invalid: Record<string, string>[] = [
+      { CAMERA_HOSTS: '192.168.1.15' },
+      { WEBCAM_RELAY_ENABLED: '1' },
+      { REGISTRATION_CODE: config.REGISTRATION_CODE },
+      { JWT_ACCESS_SECRET: '' },
+      { PUBLIC_DEMO: '0' },
+    ];
+    for (const changes of invalid) {
+      expect(() => validateConfig({ ...demo, ...changes })).toThrow();
+    }
+  });
+
   it('allows only operator-approved camera IPs and expected protocols', () => {
     const previous = process.env;
     process.env = {

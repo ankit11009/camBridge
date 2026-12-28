@@ -12,7 +12,7 @@ CamBridge is a single-host camera dashboard for a private network. Add an RTSP c
 
 ## Publish a demo on Lightsail
 
-Follow the [public HTTPS walkthrough](docs/public.md) to share a sign-in link without a webcam, custom domain or viewer SSH tunnel. This opt-in mode keeps registration invitation-only and the database private. Use it on a dedicated demo installation.
+Follow the [public HTTPS walkthrough](docs/public.md) to share a sign-in link without a webcam, custom domain or viewer SSH tunnel. Visitors can sign up with an email address and password. The database stays private and each account sees only its own cameras. Use it on a dedicated demo installation.
 
 ## Run privately on a server
 
@@ -31,7 +31,7 @@ cp .env.example .env
 docker compose up --build -d --wait
 ~~~
 
-Open [the dashboard](http://localhost:5173) and create an account. Leave the registration code blank in development. Choose **Add Camera → MOCK → Create Camera**, then **Manage → Connect camera**. Play the live fixture, record at least five seconds and open **Recorded videos**. Check [database connectivity](http://localhost:5173/health).
+Open [the dashboard](http://localhost:5173) and create an account. Choose **Add Camera → MOCK → Create Camera**, then **Manage → Connect camera**. Play the live fixture, record at least five seconds and open **Recorded videos**. Check [database connectivity](http://localhost:5173/health).
 
 Development binds to loopback and uses example secrets. Use the [private installation procedure](docs/operations.md) for real footage. There is no default account. The optional detector is included in the production detector image. Set __BACKEND_TARGET=detector__ in the local environment and rebuild to try it in development.
 

@@ -3,12 +3,16 @@ services:
   backend:
     environment:
       CORS_ORIGIN: https://${CAMBRIDGE_PUBLIC_IP:?public IPv4 required}
+      PUBLIC_DEMO: "1"
+      REGISTRATION_CODE: ""
       CAMERA_HOSTS: ""
       WEBCAM_RELAY_ENABLED: "0"
   frontend:
     image: cambridge-public-frontend
     build:
       target: public
+      args:
+        VITE_PRIVATE_REGISTRATION: "0"
     environment:
       CAMBRIDGE_PUBLIC_IP: ${CAMBRIDGE_PUBLIC_IP:?public IPv4 required}
     ports: !override

@@ -37,7 +37,8 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
       CRYPTO_KEY: ${CRYPTO_KEY:?required}
-      REGISTRATION_CODE: ${REGISTRATION_CODE:?required}
+      # Private startup validates this value. The public demo clears it.
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
       CAMERA_HOSTS: ${CAMERA_HOSTS:-}
       MAX_STREAMS: ${MAX_STREAMS:-8}
       CORS_ORIGIN: ${CORS_ORIGIN:?set the HTTPS origin}
@@ -54,7 +55,10 @@ services:
       timeout: 4s
       retries: 20
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_PRIVATE_REGISTRATION: "1"
     logging: *logs
     restart: unless-stopped
     depends_on:

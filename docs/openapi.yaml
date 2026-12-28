@@ -773,7 +773,7 @@ components:
         registrationCode:
           type: string
           writeOnly: true
-          description: Required in production.
+          description: Required only on private deployments. Omit on the public demo and in local development.
       required:
       - email
       - password

@@ -1,6 +1,6 @@
 # A public sign-in page for a Lightsail demo
 
-Use this on a dedicated demo instance with no private footage or real camera addresses. Visitors can open the sign-in and registration pages. Creating an account requires the registration code. An authenticated user can use the built-in MOCK camera without connecting a physical device. The web app cannot use the browser's camera or microphone. This setup does not give visitors a guest account.
+Use this on a dedicated demo instance with no private footage or real camera addresses. Visitors can open the sign-in and registration pages. Anyone with the URL can sign up using an email address and a password of at least 10 characters. Email ownership is not verified. An authenticated user can use the built-in MOCK camera without connecting a physical device. The web app cannot use the browser's camera or microphone. This setup does not give visitors a guest account.
 
 ## Publish
 
@@ -16,7 +16,7 @@ git pull --ff-only
 sudo python3 scripts/public.py deploy
 ~~~
 
-The helper detects the instance's IPv4 using checkip.amazonaws.com and sets one allowed HTTPS origin. It builds the images one at a time. It stops the optional relay, leaves its keys on disk, and disallows physical camera destinations. The public web container uses Caddy in place of the private Nginx container. It serves the React build and forwards API, media and WebSocket requests to NestJS. Only Caddy publishes ports. The existing login, registration code, rate limits and ownership checks still apply.
+The helper detects the instance's IPv4 using checkip.amazonaws.com and sets one allowed HTTPS origin. It builds the images one at a time. It stops the optional relay, leaves its keys on disk, and disallows physical camera destinations. The public web container uses Caddy in place of the private Nginx container. It serves the React build and forwards API, media and WebSocket requests to NestJS. Only Caddy publishes ports. The public containers ignore the private invitation kept on disk. The API limits registration to five attempts per IP per minute and checks ownership of cameras and recordings.
 
 Caddy handles HTTP redirects, certificate issuance and renewal. Keep ports 80 and 443 reachable and preserve its data volume. A denied certificate request or an incorrect redirect, app route or access check stops the public web container. Leave the private keys on the server.
 
@@ -29,17 +29,17 @@ cd ~/camBridge
 sudo python3 scripts/public.py verify
 ~~~
 
-For your own account, [copy the invitation privately](ec2.md) using your current SSH address. Do not publish codes, credentials or camera URLs. No browser certificate installation is needed. For an optional demonstration, use **Add Camera → MOCK**.
+To register, open /register and enter your email address, password and password confirmation. Existing accounts can sign in at /login. No browser certificate installation is needed. For an optional demonstration, use **Add Camera → MOCK**.
 
 ## Maintenance and rollback
 
-Run the publish command after an upgrade or an IP address change. Remove stale links immediately if you lose an IP. If issuance fails, check the IP, firewall, free ports, system clock and Caddy logs before retrying. Avoid repeated requests to the certificate authority.
+Run the publish command after an upgrade or an IP address change. Upgrading from the invitation-only demo requires no settings change. Reload any open registration tabs after deployment. Remove stale links immediately if you lose an IP. If issuance fails, check the IP, firewall, free ports, system clock and Caddy logs before retrying. Avoid repeated requests to the certificate authority.
 
 ~~~sh
 sudo docker compose -p cambridge-private --env-file .env.production -f docker-compose.prod.yml logs --tail 40 frontend
 ~~~
 
-To take the site offline immediately, stop the web container. To resume private access, follow with the private deployment command. It uses your original localhost certificate and re-enables the private relay if previously configured. Renew the private certificate first if needed. Use private mode for the [backup and recovery procedure](ec2.md#7-back-up-and-upgrade). Keep all volumes.
+To take the site offline immediately, stop the web container. To resume private access, follow with the private deployment command. It uses your original localhost certificate and re-enables the private relay if previously configured. Existing demo accounts remain in the database. Use a separate installation for real cameras. Renew the private certificate first if needed. Use private mode for the [backup and recovery procedure](ec2.md#7-back-up-and-upgrade). Keep all volumes.
 
 ~~~sh
 cd ~/camBridge

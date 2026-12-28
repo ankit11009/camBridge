@@ -3,12 +3,15 @@ export function validateConfig(env: Record<string, string>) {
   const maximum = Number(env.MAX_STREAMS ?? 8);
   if (!Number.isSafeInteger(maximum) || maximum < 1)
     throw new Error('MAX_STREAMS must be a positive integer');
-  const names = [
-    'JWT_ACCESS_SECRET',
-    'JWT_REFRESH_SECRET',
-    'CRYPTO_KEY',
-    'REGISTRATION_CODE',
-  ];
+  const names = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'CRYPTO_KEY'];
+  if (env.PUBLIC_DEMO === '1') {
+    if (env.CAMERA_HOSTS?.trim() || env.WEBCAM_RELAY_ENABLED === '1')
+      throw new Error('Open registration requires a demo without real cameras');
+    if (env.REGISTRATION_CODE)
+      throw new Error('Clear REGISTRATION_CODE in the public demo container');
+  } else {
+    names.push('REGISTRATION_CODE');
+  }
   for (const name of names) {
     const value = env[name];
     if (

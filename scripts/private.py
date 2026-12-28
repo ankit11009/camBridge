@@ -67,11 +67,13 @@ def compose(*args, public_ip=None, **kwargs):
     return sp.run([*cmd, *args], check=True, env=env, **kwargs)
 
 
-def validate_settings(cfg):
-    for key in ("JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CRYPTO_KEY", "REGISTRATION_CODE"):
+def validate_settings(cfg, *, public_demo=False):
+    keys = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CRYPTO_KEY"]
+    if not public_demo:
+        keys.append("REGISTRATION_CODE")
+    for key in keys:
         require(len(cfg.get(key, "")) >= 32, f"Check {key} in {ENV}")
-    require(len({cfg[k] for k in ("JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CRYPTO_KEY",
-                                  "REGISTRATION_CODE")}) == 4, "Use independent production secrets")
+    require(len({cfg[k] for k in keys}) == len(keys), "Use independent production secrets")
     for key in ("POSTGRES_USER", "POSTGRES_DB"):
         require(re.fullmatch("[a-zA-Z_][a-zA-Z0-9_]*", cfg.get(key, "")), f"Invalid {key}")
     require(re.fullmatch("[A-Za-z0-9_-]{24,}", cfg.get("POSTGRES_PASSWORD", "")),
