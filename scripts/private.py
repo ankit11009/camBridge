@@ -49,7 +49,7 @@ def relay_keys():
     return keys
 
 
-def compose(*args, **kwargs):
+def compose(*args, public_ip=None, **kwargs):
     cmd = ["docker", "compose", "-p", PROJECT, "--env-file", str(ENV),
            "-f", "docker-compose.prod.yml"]
     env = os.environ.copy()
@@ -57,14 +57,17 @@ def compose(*args, **kwargs):
     for key in settings(ENV).keys() | {"CAMERA_HOSTS", "BIND_IP", "HTTPS_PORT",
                                       "DETECTION_CONFIDENCE", "MAX_STREAMS", "BACKEND_TARGET"}:
         env.pop(key, None)
-    if RELAY.exists():
+    if public_ip is not None:
+        env["CAMBRIDGE_PUBLIC_IP"] = public_ip
+        cmd.extend(["-f", "docker-compose.public.yml"])
+    elif RELAY.exists():
         for key in relay_keys():
             env.pop(key, None)
         cmd.extend(["--env-file", str(RELAY), "-f", "docker-compose.relay.yml"])
     return sp.run([*cmd, *args], check=True, env=env, **kwargs)
 
 
-def validate(cfg):
+def validate_settings(cfg):
     for key in ("JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CRYPTO_KEY", "REGISTRATION_CODE"):
         require(len(cfg.get(key, "")) >= 32, f"Check {key} in {ENV}")
     require(len({cfg[k] for k in ("JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CRYPTO_KEY",
@@ -77,6 +80,10 @@ def validate(cfg):
     require(int(cfg.get("MAX_STREAMS", "8")) > 0, "MAX_STREAMS must be positive")
     for host in filter(None, cfg.get("CAMERA_HOSTS", "").split(",")):
         ipaddress.ip_address(host)
+
+
+def validate(cfg):
+    validate_settings(cfg)
     bind = ipaddress.IPv4Address(cfg.get("BIND_IP", "127.0.0.1"))
     require(any(bind in ipaddress.ip_network(cidr) for cidr in
                 ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")),
@@ -105,13 +112,18 @@ def check(cfg):
 
 def verify(cfg):
     origin, host, bind, port = validate(cfg)
+    ca = Path("certs/ca.pem")
+    if not ca.is_file():
+        ca = CERT if host in ("localhost", "127.0.0.1") else None
+    verify_site(origin, host, bind, port, ca)
+
+
+def verify_site(origin, host, bind, port, ca=None):
     # Preserve the requested hostname for TLS even when probing a local binding.
     curl = ["curl", "--silent", "--show-error", "--noproxy", "*", "--max-time", "10",
             "--resolve", f"{host}:{port}:{bind}"]
-    if Path("certs/ca.pem").is_file():
-        curl.extend(["--cacert", "certs/ca.pem"])
-    elif host in ("localhost", "127.0.0.1"):
-        curl.extend(["--cacert", str(CERT)])
+    if ca:
+        curl.extend(["--cacert", str(ca)])
     def fetch(path, *args):
         return sp.check_output([*curl, *args, origin + path], text=True)
     health = json.loads(fetch("/health", "--fail"))

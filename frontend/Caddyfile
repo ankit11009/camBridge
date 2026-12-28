@@ -1,0 +1,49 @@
+{
+	# Browsers generally omit SNI for an IP. Docker sees a private destination.
+	default_sni {$CAMBRIDGE_PUBLIC_IP}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$CAMBRIDGE_PUBLIC_IP} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+		}
+	}
+	root * /srv
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; connect-src 'self' wss://{$CAMBRIDGE_PUBLIC_IP}; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	}
+	request_body {
+		max_size 1MB
+	}
+
+	# Only HTML navigation shares the camera detail path with the JSON API.
+	@cameraPage {
+		method GET
+		path_regexp ^/cameras/[^/]+/?$
+		header Accept *text/html*
+	}
+	@api path /auth /auth/* /cameras /cameras/* /recordings /recordings/* /streams /streams/* /health /health/* /socket.io /socket.io/*
+	route {
+		respond /cameras/discover* 403
+		rewrite @cameraPage /index.html
+		reverse_proxy @api backend:5004
+		file_server /assets/*
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# The container readiness probe is independent of ACME issuance.
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	reverse_proxy /health backend:5004
+}
