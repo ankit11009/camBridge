@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import { Camera, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export function RegisterPage() {
+  const privateRegistration = import.meta.env.VITE_PRIVATE_REGISTRATION === '1';
   const navigate = useNavigate();
   const setAuth = useAuthStore((state) => state.setAuth);
 
@@ -32,7 +33,9 @@ export function RegisterPage() {
     setLoading(true);
 
     try {
-      const data = await authApi.register(email.trim(), password, registrationCode.trim() || undefined);
+      const data = await authApi.register(
+        email.trim(), password, privateRegistration ? registrationCode.trim() : undefined,
+      );
       setAuth(data.user, data.accessToken, data.refreshToken);
       navigate('/');
     } catch (err: any) {
@@ -58,27 +61,31 @@ export function RegisterPage() {
         {/* Card */}
         <div className="bg-[#FFFFFF] border border-[#DCE3D9] rounded-2xl p-7 shadow-sm ">
           {errorMessage && (
-            <div className="mb-5 p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-[#A4483B] flex items-center gap-2.5">
+            <div role="alert" className="mb-5 p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-[#A4483B] flex items-center gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 text-[#A4483B]" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <label className="block text-xs font-medium text-[#253D2C]">Registration code
-              <input type="password" autoComplete="off" value={registrationCode}
-                onChange={e => setRegistrationCode(e.target.value)}
-                placeholder="Required on private installations"
-                className="block mt-1.5 w-full px-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-xl text-sm" />
-            </label>
+            {privateRegistration && (
+              <label className="block text-xs font-medium text-[#253D2C]">Registration code
+                <input type="password" autoComplete="off" required value={registrationCode}
+                  onChange={e => setRegistrationCode(e.target.value)}
+                  placeholder="Enter your invitation code"
+                  className="block mt-1.5 w-full px-3.5 py-2.5 bg-[#F8F4EB] border border-[#DCE3D9] rounded-xl text-sm" />
+              </label>
+            )}
             <div>
-              <label className="block text-xs font-medium text-[#253D2C] mb-1.5">Email address</label>
+              <label htmlFor="email" className="block text-xs font-medium text-[#253D2C] mb-1.5">Email address</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#617166]">
                   <Mail className="w-4 h-4" />
                 </div>
                 <input
                   type="email"
+                  id="email"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -89,13 +96,15 @@ export function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#253D2C] mb-1.5">Password</label>
+              <label htmlFor="password" className="block text-xs font-medium text-[#253D2C] mb-1.5">Password</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#617166]">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
                   type="password"
+                  id="password"
+                  autoComplete="new-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -106,13 +115,15 @@ export function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#253D2C] mb-1.5">Confirm Password</label>
+              <label htmlFor="confirm-password" className="block text-xs font-medium text-[#253D2C] mb-1.5">Confirm Password</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#617166]">
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
                 <input
                   type="password"
+                  id="confirm-password"
+                  autoComplete="new-password"
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

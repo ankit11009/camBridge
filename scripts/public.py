@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the invitation-only demo on a single Lightsail instance."""
+"""Publish a camera-free demo with email and password signup on Lightsail."""
 import argparse
 import ipaddress
 import os
@@ -31,7 +31,7 @@ def verify(ip):
 
 
 def deploy(ip, cfg):
-    private.validate_settings(cfg)
+    private.validate_settings(cfg, public_demo=True)
     private.require(not cfg.get("CAMERA_HOSTS"), "Use a demo installation without real cameras.")
 
     def compose(*args):

@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+ARG VITE_PRIVATE_REGISTRATION=0
 RUN npm run build
 
 # Only the public Compose overlay selects this target.

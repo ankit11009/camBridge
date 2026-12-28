@@ -118,7 +118,9 @@ jobs:
           export CURL_CA_BUNDLE="$RUNNER_TEMP/local.crt"
           export NODE_EXTRA_CA_CERTS="$CURL_CA_BUNDLE"
           export SMOKE_URL=https://127.0.0.1
-          export REGISTRATION_CODE="$(python3 scripts/private.py registration-code)"
+          # Even an upgraded instance with a private code on disk accepts email and password alone.
+          unset REGISTRATION_CODE
+          compose exec -T frontend sh -c '! grep -q "Registration code" /srv/assets/*.js'
           python3 -c 'import sys; sys.path.insert(0,"scripts"); import public; public.verify("127.0.0.1")'
           curl -fsS "$SMOKE_URL/login" | grep -q 'id="root"'
           test "$(curl -s -o /dev/null -w '%{http_code}' "$SMOKE_URL/cameras/discover")" = 403

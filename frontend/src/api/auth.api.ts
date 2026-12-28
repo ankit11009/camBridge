@@ -10,7 +10,7 @@ export interface AuthResponse {
 export const authApi = {
   register: async (email: string, password: string, registrationCode?: string): Promise<AuthResponse> => {
     const res = await apiClient.post<AuthResponse>('/auth/register', {
-      registrationCode,
+      ...(registrationCode ? { registrationCode } : {}),
       email,
       password,
     });

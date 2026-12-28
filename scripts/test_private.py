@@ -37,6 +37,13 @@ class DeploymentChecks(unittest.TestCase):
         self.assertEqual(private.settings(private.ENV), self.cfg)
         self.assertEqual(private.KEY.read_bytes(), key)
 
+    def test_only_the_public_demo_can_omit_the_invitation(self):
+        config = self.cfg.copy()
+        del config["REGISTRATION_CODE"]
+        private.validate_settings(config, public_demo=True)
+        with self.assertRaisesRegex(ValueError, "REGISTRATION_CODE"):
+            private.validate(config)
+
     def test_bad_bindings_keys_and_camera_addresses(self):
         for changes in [
             {"BIND_IP": "0.0.0.0"}, {"BIND_IP": "8.8.8.8"},
