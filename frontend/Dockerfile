@@ -5,6 +5,11 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
+# Only the public Compose overlay selects this target.
+FROM caddy:2.11.9-alpine AS public
+COPY --from=build /app/dist /srv
+COPY Caddyfile /etc/caddy/Caddyfile
+
 FROM nginx:stable-alpine
 RUN echo "listen 80;" > /etc/nginx/cambridge-listener.conf
 COPY --from=build /app/dist /usr/share/nginx/html

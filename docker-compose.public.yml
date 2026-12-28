@@ -1,0 +1,24 @@
+# Explicitly replaces the private web container. Do not add the relay overlay.
+services:
+  backend:
+    environment:
+      CORS_ORIGIN: https://${CAMBRIDGE_PUBLIC_IP:?public IPv4 required}
+      CAMERA_HOSTS: ""
+      WEBCAM_RELAY_ENABLED: "0"
+  frontend:
+    image: cambridge-public-frontend
+    build:
+      target: public
+    environment:
+      CAMBRIDGE_PUBLIC_IP: ${CAMBRIDGE_PUBLIC_IP:?public IPv4 required}
+    ports: !override
+      - "0.0.0.0:80:80/tcp"
+      - "0.0.0.0:443:443/tcp"
+    volumes: !override
+      - public_tls:/data
+      - public_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health | grep -q '\"database\":\"connected\"'"]
+volumes:
+  public_tls:
+  public_config:

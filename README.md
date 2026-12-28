@@ -10,6 +10,10 @@ CamBridge is a single-host camera dashboard for a private network. Add an RTSP c
 
 [EC2 and VPS walkthrough](docs/ec2.md) · [Installation and upgrades](docs/operations.md) · [OpenAPI contract](docs/openapi.yaml) · [Test results and remaining work](docs/verification.md)
 
+## Publish a demo on Lightsail
+
+Follow the [public HTTPS walkthrough](docs/public.md) to share a sign-in link without a webcam, custom domain or viewer SSH tunnel. This opt-in mode keeps registration invitation-only and the database private. Use it on a dedicated demo installation.
+
 ## Run privately on a server
 
 The [step-by-step guide](docs/ec2.md) covers both a private IP camera and an existing RTSP webcam on a Mac. It shows which commands run on the server and which run on the Mac. The optional relay uses SSH and separate publisher and reader credentials. It starts without opening a webcam. Keep the camera and database ports private.
